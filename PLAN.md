@@ -1,7 +1,7 @@
 # Action Recorder — Plan
 
-Status: v0.3 — two apps, speaker labeling deferred
-Last updated: 2026-12-09
+Status: v0.3.4 — two apps, speaker labeling deferred, one-line installer planned
+Last updated: 2026-12-15
 Owner: personal project
 Project folder: `/root/projects/Action Recorder - (school-meeting note taking recorder app)`
 

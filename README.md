@@ -2,26 +2,106 @@
 
 A personal Czech lecture recorder and note-taking pipeline.
 
-Record a lecture on an Android phone with the screen off, upload it to a homelab LXC over Tailscale, transcribe it with Groq Whisper, generate notes in your own style with DeepSeek via OpenCode Go, and read the notes/transcript by teacher and subject in the web UI or app. Speaker labels are optional and deferred until the core pipeline works.
+Record a lecture on an Android phone with the screen off, upload it to a homelab LXC over Tailscale, transcribe it with **Groq Whisper**, generate notes in your own style with **DeepSeek via OpenCode Go**, and read the notes/transcript by teacher and subject in the web UI or app.
 
-**Status:** planning v0.2. No code yet. See [PLAN.md](PLAN.md) and [PROGRESS.md](PROGRESS.md).
+**Status:** planning v0.3.4 — Phase 0 next, no code yet.  
+**Docs:** [PLAN.md](PLAN.md) · [PROGRESS.md](PROGRESS.md)  
+**Repo:** [SurfyCamp84/action-recorder](https://github.com/SurfyCamp84/action-recorder)
+
+---
 
 ## The two apps
 
-1. **Action Recorder (Android APK)** — lightweight recorder + library. Microphone foreground service, 5–10 minute AAC segments, upload queue, notes/transcript viewer.
-2. **Lecture Notes (homelab LXC)** — FastAPI web app with an AdGuard-like UI. Receives audio, runs ASR/diarization/notes, stores and serves everything by teacher and subject.
+1. **Action Recorder (Android APK)** — lightweight recorder. Kotlin + Jetpack Compose, microphone foreground service, screen-off recording, 5-minute AAC segments, upload queue, later a thin notes/transcript/playback viewer.
+2. **Lecture Notes (homelab LXC)** — FastAPI + SQLite + worker + Jinja/HTMX web UI. Receives audio, transcribes with Groq, generates notes with DeepSeek, renders `.docx`, stores everything by teacher and subject, serves a review queue and the phone API.
+
+**Speaker diarization is deferred.** The teacher talks ~90% of the time, so the transcript is already mostly lecture content. Student questions go in an optional Q&A section. Optional later: ElevenLabs Scribe or pyannote.
+
+---
 
 ## Pipeline
 
 ```text
-Phone recording
+Phone recording (5-min AAC segments)
   → Tailscale upload
-  → LXC: ffmpeg → Groq Whisper (Czech, chunked)
-  → optional speaker labels later
-  → OpenCode Go / DeepSeek (notes in my style)
-  → Markdown + DOCX
-  → web review UI / app / optional Gmail
+  → LXC: ffmpeg → 16 kHz mono FLAC
+  → chunk 8–10 min → Groq Whisper large-v3
+  → merged transcript with timestamps
+  → style guide + template + 1–2 excerpts
+  → DeepSeek V4.1 Flash via OpenCode Go
+  → notes JSON → Markdown → DOCX
+  → web review queue / Android viewer / optional Gmail
 ```
+
+---
+
+## Architecture
+
+```text
+┌──────────────────────────────┐
+│ Action Recorder (Android)    │
+│  FGS recording + upload      │
+│  Room + WorkManager          │
+└──────────────┬───────────────┘
+               │ HTTPS over Tailscale
+               ▼
+┌─────────────────────────────────────────────┐
+│ Lecture Notes (Debian LXC — 2 vCPU / 2 GB)  │
+│                                             │
+│ FastAPI + Jinja/HTMX + REST API             │
+│ SQLite WAL + DB-backed worker               │
+│ ffmpeg → Groq Whisper (chunked)             │
+│ OpenCode Go / DeepSeek → notes JSON         │
+│ pandoc → DOCX                               │
+│ Tailscale Serve (no public ports)           │
+└──────────────┬──────────────────────────────┘
+               │
+               ├── Web review UI
+               └── Android API
+```
+
+---
+
+## Tech stack
+
+| Layer | Choice |
+|---|---|
+| Android | Kotlin 2.x, Jetpack Compose, Material 3, Room, WorkManager, OkHttp, Media3 |
+| Recording | AAC 16 kHz mono 32 kbps, 5-minute segments; ADTS preferred, M4A fallback |
+| Homelab | Debian 13 LXC, Python 3.12/3.13, FastAPI, SQLite, DB-backed worker, Jinja2 + HTMX + Tailwind |
+| ASR | Groq Whisper large-v3 (free tier, chunked); fallbacks: Cloudflare, ElevenLabs, local Whisper |
+| Notes | DeepSeek V4.1 Flash via OpenCode Go |
+| Documents | Markdown → DOCX via pandoc |
+| Network | Tailscale + `tailscale serve` HTTPS |
+| Hosting | Proxmox LXC, 2 vCPU / 2 GB RAM + 2 GB swap, no GPU |
+| Installer | One-line Proxmox LXC installer (community-scripts style) |
+
+---
+
+## Install (planned)
+
+On the Proxmox host:
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/SurfyCamp84/action-recorder/main/scripts/ct/lecture-notes.sh)"
+```
+
+> The installer script is not pushed yet — this one-liner goes live in Phase 1. It will create a 2 vCPU / 2 GB Debian 13 LXC with the app, web UI, worker, and optional Tailscale Serve.
+
+---
+
+## Roadmap
+
+| Phase | What |
+|---|---|
+| **0. Quality spike** | Plain recorder + Python CLI: Groq → notes → DOCX on the 15-min sample. No app, no web UI. |
+| **1. Server + review UI + installer** | FastAPI, SQLite, worker, upload, chunked Groq, transcript, notes, DOCX, review queue, one-line Proxmox installer. |
+| **2. Android recorder** | FGS recording, 5-min segments, upload queue, library/status. |
+| **3. Style + exam flags** | Style guide/template, keyterms, map-reduce notes, verified flags, teacher/subject metadata. |
+| **4. Phone viewer** | Read-only notes/transcript/playback in the app. |
+| **5. Optional diarization** | ElevenLabs Scribe or pyannote, only if student talk pollutes the notes. |
+
+---
 
 ## Planned layout
 
@@ -35,26 +115,22 @@ PLAN.md
 PROGRESS.md
 ```
 
-## Install (planned)
-
-On the Proxmox host:
-
-```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/SurfyCamp84/action-recorder/main/scripts/ct/lecture-notes.sh)"
-```
-
-The installer creates a 2 vCPU / 2 GB Debian 13 LXC with the app, web UI, worker, and optional Tailscale Serve.
+---
 
 ## What is needed before building
 
-- Proxmox/LXC specs (target: 2 vCPU, 2 GB RAM + 2 GB swap)
-- Samsung model and Android version
-- The existing 15-minute teacher recording
-- 2–5 past notes for style
+- 15-minute teacher recording
 - Groq API key (free tier)
 - OpenCode Go API key
+- 2–5 past notes for style
 - Teacher/subject list
+- Samsung model + Android version
+- Proxmox host `free -h` / `pct list` output
+- Consent/school policy for recording
 
-## Note
+---
 
-This repository previously contained an unrelated "school meeting action log" idea. That concept is superseded by the lecture recorder described above.
+## Notes
+
+- No API keys, lecture audio, samples, or local models are committed. See [.gitignore](.gitignore).
+- This repository previously contained an unrelated "school meeting action log" idea. That concept is superseded by the lecture recorder described above.

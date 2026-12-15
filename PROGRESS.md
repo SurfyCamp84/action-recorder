@@ -1,7 +1,7 @@
 # Action Recorder — Progress
 
-Status: v0.3 plan written; Phase 0 not started
-Last updated: 2026-12-09
+Status: v0.3.4 plan written; Phase 0 not started
+Last updated: 2026-12-15
 Plan: `PLAN.md`
 
 > This project pivoted from the earlier "school meeting action log" idea to a personal Czech lecture recorder + homelab notes pipeline.
