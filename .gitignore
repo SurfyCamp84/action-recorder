@@ -1,0 +1,43 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Lecture data, style samples, benchmark audio
+samples/
+data/
+*.wav
+*.flac
+*.m4a
+*.aac
+*.mp3
+*.ogg
+*.db
+*.sqlite3
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Local models
+models/
+hf/
+torch/
+
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store

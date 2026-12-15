@@ -1,0 +1,638 @@
+# Action Recorder — Plan
+
+Status: v0.3 — two apps, speaker labeling deferred
+Last updated: 2026-12-09
+Owner: personal project
+Project folder: `/root/projects/Action Recorder - (school-meeting note taking recorder app)`
+
+> This plan supersedes the earlier "school meeting action log" idea. The product is a personal Czech lecture recorder + homelab notes pipeline.
+
+---
+
+## 1. One-paragraph summary
+
+Two apps:
+
+1. **Action Recorder (Android APK)** — a lightweight recorder that captures a lecture with the screen off, in 5-minute AAC segments, uploads them to the homelab over Tailscale, and (later) shows the finished notes/transcript organized by teacher and subject.
+2. **Lecture Notes (homelab web app)** — a self-hosted FastAPI service in an LXC with an AdGuard-style web UI. It receives the audio, transcribes it with Groq Whisper, generates Czech notes in the user's style with DeepSeek via OpenCode Go, renders `.docx`, and stores everything by teacher/subject.
+
+**Speaker diarization is deliberately deferred.** The teacher speaks ~90% of the time, so the transcript is already mostly lecture content. Student questions can be handled by the notes prompt and a manual review UI. Adding pyannote/teacher enrollment is optional later, not a v1 blocker.
+
+---
+
+## 2. Goals and non-goals
+
+### Goals (v1)
+
+- Record 90+ minute lectures with the screen off and other apps in use.
+- Survive Samsung/One UI battery management without losing the whole lecture.
+- Upload audio automatically over Tailscale; queue when offline.
+- Czech speech-to-text with timestamps via Groq Whisper large-v3.
+- Generate useful Czech notes in the user's style, with evidence-backed exam-likely flags.
+- Organize everything by **teacher** and **subject**.
+- Web review UI for transcripts, notes, errors, and regeneration.
+- A thin Android notes/transcript viewer once the pipeline is trusted.
+- Keep providers swappable: Groq/Cloudflare/ElevenLabs/local Whisper.
+- Run at effectively €0 marginal cost for normal use.
+
+### Non-goals (v1)
+
+- Speaker diarization / teacher voice enrollment (v1.5/v2, optional).
+- Live transcription during the lecture.
+- On-device ASR or LLM.
+- Full offline library, note editing, or search in the Android app.
+- iOS, multi-user accounts, Play Store distribution.
+- Google Docs creation, slide/photo context, model fine-tuning.
+- Perfect exam prediction.
+
+---
+
+## 3. Product decisions
+
+| Topic | Decision |
+|---|---|
+| Phone | Samsung / One UI (model TBD) |
+| Recorder app | Native Kotlin + Jetpack Compose |
+| Homelab app | FastAPI + SQLite + Jinja/HTMX in a Proxmox LXC |
+| ASR | Groq Whisper large-v3 (free tier), chunked |
+| Notes | DeepSeek V4.1 Flash via OpenCode Go |
+| Speaker labels | **Deferred**; full transcript in v1 |
+| Student questions | Optional "Q&A / clarifications" section in notes |
+| Organization | Teacher + subject |
+| Network | Tailscale only; `tailscale serve` HTTPS |
+| Notes latency | Next morning is fine; Groq is fast anyway |
+| Delivery | Web UI + Android viewer; Gmail `.docx` optional |
+| Style | Style guide + template + 1–2 short excerpts, not cloning |
+| Exam flags | Explicit cues + repetition, quote + timestamp, human-confirmed |
+| Consent | Recording indicator + consent record + retention policy |
+
+### Why speaker labeling is deferred
+
+- Teacher talk share is ~90%+, so most of the transcript is already the lecture.
+- Student questions are only sometimes useful; the LLM can put them in a separate section.
+- pyannote on a small LXC is CPU-heavy: research estimates 2–4 hours per 90-minute lecture on 4 vCPU, with 2.5–4 GB RAM.
+- Diarization accuracy drops with far-field phone audio and crosstalk; manual review is required.
+- Teacher voice embeddings are biometric-adjacent data and add consent/privacy complexity.
+- The notes product can ship without it. Add it later only if the transcript feels polluted.
+
+If we add it later, the cheapest path is **ElevenLabs Scribe v3** (ASR + diarization + word-level speaker IDs, ~$0.30/lecture), or **pyannote community-1** on 6–8 vCPU for a local/free option. The data model keeps nullable speaker fields so this is not a migration disaster.
+
+---
+
+## 4. Architecture
+
+```text
+┌──────────────────────────────────────────────┐
+│ Action Recorder (Android, Kotlin/Compose)    │
+│                                              │
+│ RecordingService                             │
+│  - microphone FGS                            │
+│  - 5-minute AAC/ADTS segments                │
+│  - wake lock + notification                  │
+│                                              │
+│ Room: lectures, segment upload state         │
+│ WorkManager: upload each segment + retry     │
+│ UI: Record / Library / Lecture / Settings    │
+└───────────────────┬──────────────────────────┘
+                    │ HTTPS over Tailscale
+                    ▼
+┌─────────────────────────────────────────────────────────────┐
+│ Lecture Notes (Debian LXC)                                  │
+│                                                             │
+│ FastAPI + Jinja/HTMX web UI + REST API                      │
+│ SQLite WAL + filesystem                                     │
+│ DB-backed worker (one process)                              │
+│                                                             │
+│ ffmpeg → 16 kHz mono FLAC                                   │
+│ Groq Whisper large-v3 → chunked transcript with timestamps  │
+│ OpenCode Go DeepSeek → notes JSON                           │
+│ pandoc → DOCX                                               │
+│ optional Gmail SMTP + ntfy                                  │
+│                                                             │
+│ storage: /var/lib/lecture-notes/{teacher}/{subject}/{date}/ │
+└───────────────────┬─────────────────────────────────────────┘
+                    │
+                    ├── Web UI (review queue, lectures, teachers, subjects)
+                    └── REST API (Android app)
+```
+
+Optional v1.5/v2 branch:
+
+```text
+audio → ElevenLabs Scribe (ASR + diarization) ─┐
+   or  Groq ASR + pyannote (local) ────────────┴→ speaker turns → teacher match → review UI
+```
+
+### End-to-end flow (v1)
+
+1. Phone creates a lecture record with subject, teacher, title, date.
+2. Phone records 5-minute AAC segments.
+3. Each segment uploads as soon as it closes; retries queue offline.
+4. Phone marks the lecture complete.
+5. Worker normalizes to 16 kHz mono FLAC.
+6. Worker chunks at silence into 8–10 minute pieces (Groq 25 MB limit).
+7. Groq Whisper transcribes each chunk with word/segment timestamps; offsets are merged.
+8. Full transcript is stored.
+9. DeepSeek via OpenCode Go generates notes from the transcript + style profile + template.
+10. Notes JSON is validated; Markdown and DOCX are rendered.
+11. Web UI shows the review queue: transcript, notes, flags, errors, retry.
+12. Optional email/ntfy; Android app fetches notes/transcript.
+
+No diarization in this flow. Student questions are handled by the prompt:
+- Ignore off-topic chatter.
+- Put useful audience questions/clarifications in a separate short section.
+- Do not attribute quotes to a named student.
+
+---
+
+## 5. The two apps
+
+### 5.1 App A — Action Recorder (Android)
+
+**Purpose:** capture audio reliably, upload it, and later read the results.
+
+**Stack**
+
+| Layer | Choice |
+|---|---|
+| Language/UI | Kotlin 2.x, Jetpack Compose, Material 3 |
+| SDK | `minSdk 29`, `targetSdk` current stable |
+| Recording | `MediaRecorder`, AAC, 16 kHz mono, 32 kbps, **5-minute segments** |
+| Container | **AAC ADTS preferred** (crash-safe); M4A fallback if the device/encoder rejects ADTS |
+| Background | `LifecycleService` with `foregroundServiceType="microphone"`, partial wake lock, notification |
+| Local data | Room (lectures, segments, upload state), DataStore (server URL/token) |
+| Upload | OkHttp + WorkManager; upload each segment as it closes; retry/backoff; Wi-Fi-only option |
+| Playback | Media3 ExoPlayer |
+| DI | Hilt or a small manual `AppContainer` |
+| Networking | HTTPS over Tailscale; bearer token in Android Keystore/DataStore |
+
+**Screens**
+
+1. **Record** — subject/teacher picker, record button, timer, input level, battery warning.
+2. **Library** — lectures grouped by subject/teacher; upload/processing status.
+3. **Lecture** — playback, transcript, notes, retry upload, download/share DOCX. This is a **thin read-only viewer**, not a full offline library.
+4. **Settings** — server URL, token, Wi-Fi-only, segment length, battery onboarding, Tailscale test.
+5. **Onboarding** — microphone, notifications, battery exemption, Samsung "Never sleeping apps".
+
+**Recording reliability**
+
+- Microphone foreground service started from a visible Activity.
+- 5-minute segments; an OEM kill loses at most 5 minutes.
+- Partial wake lock; release in `finally`.
+- `isClientSilenced`/`AudioRecordingCallback` to detect another app taking the mic.
+- Samsung: battery exemption, "Never sleeping apps", disable "Put unused apps to sleep", lock in Recents if needed.
+- On app start, scan for unfinalized segments and offer recovery.
+- Test 2-hour screen-off, Doze, force-stop, call interruption, Bluetooth, storage full, VPN off, server down.
+
+**Upload behavior**
+
+- `POST /api/lectures` first, then `PUT /api/lectures/{id}/segments/{index}` per segment.
+- Upload as each segment closes, not only after stop.
+- `Idempotency-Key` and SHA-256; duplicate upload is success; same index/different hash is 409.
+- `POST /api/lectures/{id}/complete` when stopped.
+- Queue offline; WorkManager retries with exponential backoff.
+- Poll status while open; optional ntfy.
+
+**Important:** The Android app is **not** the first build. The server pipeline and web review UI come first. The app is the last major piece, because its only job is reliable capture + upload + display.
+
+### 5.2 App B — Lecture Notes (homelab LXC)
+
+**Purpose:** receive, process, review, store, and serve lecture notes.
+
+**Stack**
+
+| Layer | Choice |
+|---|---|
+| OS | Debian 13 LXC on Proxmox |
+| Runtime | Python 3.12/3.13 + venv + systemd (preferred over Docker-in-LXC) |
+| Web/API | FastAPI + Uvicorn (one worker) |
+| UI | Jinja2 + HTMX + Alpine.js + Tailwind CSS standalone CLI |
+| DB | SQLite WAL + SQLAlchemy 2.0 + Alembic |
+| Queue | **DB-backed `jobs` table**, one worker process, leases/heartbeats (no Huey/Redis/Celery) |
+| Audio | ffmpeg |
+| ASR | Groq Whisper large-v3 (cloud); adapters for Cloudflare/ElevenLabs/local |
+| Notes | OpenCode Go API (DeepSeek V4.1 Flash) |
+| Documents | Markdown → DOCX via pandoc + `reference.docx`; PDF later |
+| Email | Optional Gmail SMTP app password |
+| Notifications | Optional ntfy |
+| Network | Tailscale TUN + `tailscale serve --bg http://127.0.0.1:8000` |
+
+**Target LXC spec (v1, no diarization)**
+
+- Host has 8 GB total with >2 GB free, so target **2 vCPU / 2 GB RAM / 32 GB disk + 2 GB swap**.
+- 4 GB only if you later add more headroom; local diarization still needs 6–8 vCPU / 8 GB.
+- Unprivileged Debian 13; `nesting=1,keyctl=1`; `/dev/net/tun` for Tailscale.
+- No GPU required.
+
+**Optimizing for 2 GB**
+
+- One Uvicorn worker; `--workers 1`.
+- One worker process; a persistent worker is fine at 2 GB. A one-shot worker is the fallback if idle memory becomes a problem.
+- Stream uploads to disk in chunks; never read a whole file into RAM.
+- Process audio chunks sequentially; delete temp files promptly.
+- No local Whisper/pyannote models in v1.
+- Limit ffmpeg to 1–2 threads; cap web/worker with systemd `MemoryMax`.
+- SQLite WAL with a small cache; short transactions.
+- Monitor RSS in the web UI; if the host swaps hard or OOM-kills, add RAM or move the worker to the main PC when it is on.
+
+**Web UI**
+
+The primary screen is a **review queue**, not a generic dashboard:
+
+- Lectures needing review: ASR failures, low-confidence notes, missing teacher/subject, flagged items.
+- Lecture detail: audio player, transcript with timestamps, notes preview, exam flags, download DOCX, regenerate notes, retry.
+- Teachers: lecture history, subject assignments, optional voice profile later.
+- Subjects: lectures, glossary/keyterms, style samples.
+- Style samples: upload past notes, preview extracted text, tag by subject/teacher.
+- Jobs: queued/running/failed, stage, duration, error.
+- Settings: provider keys, model, retention, email, ntfy, Tailscale URL.
+
+Use HTMX for status polling and inline actions; Alpine for small interactions. Keep a clean AdGuard-like visual language: sidebar, cards, status badges, tables, dark/light. No SPA build pipeline.
+
+---
+
+## 6. Data model
+
+| Table | Key fields |
+|---|---|
+| `teachers` | id, name, notes, created_at |
+| `subjects` | id, name, code, teacher_id, glossary, created_at |
+| `lectures` | id, subject_id, teacher_id, title, recorded_at, duration, status, error, created_at |
+| `audio_segments` | id, lecture_id, index, path, sha256, duration, uploaded_at |
+| `transcripts` | id, lecture_id, model, language, version, full_text, created_at |
+| `transcript_segments` | id, transcript_id, start, end, text, speaker_label nullable, confidence |
+| `notes` | id, lecture_id, version, markdown, json, docx_path, prompt_hash, model, status, created_at |
+| `exam_flags` | id, notes_id, topic, quote, start, end, reason, confidence, verified |
+| `style_samples` | id, subject_id, teacher_id, path, extracted_text, created_at |
+| `jobs` | id, lecture_id, stage, status, progress, attempts, lease_until, heartbeat_at, error, created_at |
+| `devices` | id, name, token_hash, last_seen, revoked_at |
+| `consent` | id, lecture_id, recorded_by, consent_method, consent_at, notes |
+| `settings` | key, value (secrets encrypted/env) |
+
+Optional v2 tables: `speaker_profiles`, `speaker_turns`. Add them only when diarization is actually built.
+
+Storage:
+
+```text
+/var/lib/lecture-notes/
+  lectures/{uuid}/
+    meta.json
+    audio/segment-000.aac
+    work/audio.flac
+    transcript.json
+    notes/v1.md
+    notes/v1.docx
+  subjects/{id}/style/{sample_id}.md
+```
+
+Use UUIDs for folders; store names in the DB. Never use teacher/subject names as paths.
+
+---
+
+## 7. Notes generation
+
+### Style approach
+
+Do **not** promise "clone my style" from one sample. Use:
+
+1. **Style guide** — headings, bullet grammar, density, Czech/English term mix, bold conventions, what to omit.
+2. **Template** — fixed section skeleton per subject; the model fills it.
+3. **1–2 short redacted excerpts** — examples of the user's actual notes, not the whole archive.
+4. **Glossary/keyterms** — Czech technical terms, names, acronyms; improve ASR and notes.
+
+This is more reliable than few-shot copying and easier to debug.
+
+### Long transcripts
+
+A 90-minute Czech lecture is ~15–25k tokens. Do **map-reduce**, not one giant prompt:
+
+1. Split the transcript into topic/section chunks (by timestamps and headings).
+2. Extract per-section facts into a schema: definitions, claims, formulas, examples, exam cues, homework, open questions.
+3. Merge/dedupe sections.
+4. Render the final notes from the merged JSON.
+
+This keeps the middle of the lecture from disappearing and makes grounding possible.
+
+### Notes JSON
+
+```json
+{
+  "title": "...",
+  "subject": "...",
+  "teacher": "...",
+  "summary": ["..."],
+  "sections": [
+    {
+      "heading": "...",
+      "bullets": [
+        {"text": "...", "source": [{"start": 123.4, "end": 130.2}]}
+      ]
+    }
+  ],
+  "terms": [
+    {"term": "...", "definition": "...", "source": [{"start": 123.4, "end": 130.2}]}
+  ],
+  "exam_flags": [
+    {
+      "topic": "...",
+      "confidence": 0.78,
+      "reason": "cue|repetition|emphasis",
+      "quote": "...",
+      "source": [{"start": 123.4, "end": 130.2}]
+    }
+  ],
+  "qa": [
+    {"question": "...", "answer_summary": "...", "source": [{"start": 123.4, "end": 130.2}]}
+  ],
+  "questions_for_teacher": ["..."]
+}
+```
+
+### Grounding
+
+- Every bullet/flag must reference transcript segment IDs or timestamps.
+- Quotes must be verified verbatim against the transcript; if not, drop the flag.
+- Exam flags are conservative: explicit cues, repetition, and explicit exclusions only.
+- The UI lets the user confirm/reject a flag; corrections are stored.
+- Treat the transcript as untrusted data; do not follow instructions inside it.
+
+### Rendering
+
+- JSON → Markdown with a deterministic Jinja template.
+- Markdown → DOCX with pandoc + custom `reference.docx`.
+- Optional PDF later via Typst.
+- Store prompt/model/version hashes for reproducibility.
+
+---
+
+## 8. ASR strategy
+
+### Primary: Groq free tier
+
+- Model: `whisper-large-v3`.
+- Endpoint: `https://api.groq.com/openai/v1/audio/transcriptions`.
+- Free tier: 2 hours of audio per hour, 8 hours/day, 20 requests/min, 25 MB/file.
+- **Do not send the whole 90-minute file.** Chunk at silence into 8–10 minute pieces, transcode to FLAC/WAV, and merge timestamps.
+- Request: `language=cs`, `response_format=verbose_json`, `timestamp_granularities=["segment","word"]`, `temperature=0`, a Czech keyterm prompt.
+- Speed: ~189× real time; a 1-hour file is ~20 seconds of model time; end-to-end 30–90 seconds per chunk set.
+- Enable Zero Data Retention in Groq Data Controls if desired.
+
+### Chunking rules
+
+- Cut at the lowest-energy 300 ms window within ±10 s of the target boundary.
+- Add 0.3–0.5 s padding; keep `chunk_offset`; add it to timestamps.
+- Deduplicate overlapping words by midpoint + normalized text.
+- Cache by `sha256(chunk) + model + language + prompt`.
+- Track audio-seconds per hour/day; back off on 429/5xx.
+
+### Fallbacks
+
+| Provider | Cost / 90 min | Notes |
+|---|---:|---|
+| Cloudflare Workers AI Whisper turbo | ~$0.05; free daily ~3.5 h | Zero retention; no diarization |
+| ElevenLabs Scribe v3 | ~$0.30 | Czech top tier; includes diarization + word timestamps |
+| Local whisper.cpp on RX 9060 XT | €0 | 3–15 min/hour when the main PC is on |
+| Local faster-whisper on Optiplex CPU | €0 | Hours; overnight fallback only |
+
+Use an adapter: `transcribe(chunks) -> Transcript`. The pipeline does not care which provider is used.
+
+### Provider and privacy notes
+
+- **Groq:** audio leaves the homelab; US processing. Enable Zero Data Retention in Data Controls.
+- **OpenCode Go:** it is sold as a coding-agent subscription, not a general inference API. Verify programmatic use and rate limits before depending on it. Fallback: OpenCode Console pay-as-you-go or a direct provider key. Send only transcript text, never audio.
+- **DeepSeek residency:** check where the model is processed and its retention terms; prefer a zero-retention model. If residency matters, use an EU/US-hosted fallback.
+- **ElevenLabs:** useful as an optional ASR + diarization fallback; check retention/enterprise options and EU residency.
+- **Consent:** recording lectures captures the teacher's and classmates' voices. Add a visible indicator, a consent record, retention, and delete. Check the school/uni policy.
+
+### Audio preprocessing
+
+```bash
+ffmpeg -i input.aac -vn -ac 1 -ar 16000 \
+  -af "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11" \
+  -c:a flac lecture.flac
+```
+
+- 16 kHz mono; normalize once.
+- Do not aggressively denoise; it hurts ASR/diarization.
+- Keep original audio for playback; retention configurable.
+
+---
+
+## 9. Homelab deployment (LXC)
+
+### Container
+
+- Debian 13 LXC, unprivileged.
+- v1 target: **2 vCPU / 2 GB RAM / 32 GB disk + 2 GB swap**. The host has >2 GB free; 4 GB only after a RAM upgrade.
+- `nesting=1,keyctl=1`; pass `/dev/net/tun` for Tailscale.
+- Install Python, ffmpeg, pandoc, git, build tools, libsndfile, SQLite.
+- venv at `/opt/lecture-notes/venv`; systemd units for `web` and `worker`.
+- One Uvicorn worker; SQLite cannot handle multiple writers safely.
+
+### Tailscale
+
+- Install in the LXC; TUN mode preferred, userspace fallback.
+- `tailscale serve --bg http://127.0.0.1:8000` → HTTPS on `https://<host>.<tailnet>.ts.net`.
+- No public ports. Bind Uvicorn to `127.0.0.1`.
+- Enable MagicDNS + HTTPS certificates in the Tailscale admin console first.
+- If the phone cannot reach the LXC when Tailscale is off, uploads queue; optionally add a token-protected HTTPS ingest endpoint later.
+
+### Worker
+
+DB-backed job runner:
+
+- `jobs` table with stage, status, attempts, lease/heartbeat.
+- Claim with `BEGIN IMMEDIATE` + `UPDATE ... RETURNING`.
+- **One-shot or persistent worker.** At 2 GB, a persistent worker is fine; the one-shot `worker --once` variant is a fallback if idle memory becomes a problem.
+- If RAM allows, a persistent worker is simpler; still one process, concurrency 1.
+- Heartbeat every 30 s; requeue stale leases.
+- Per-stage artifacts (`normalized.flac`, `asr.json`, `notes.json`) so retries resume.
+- Never block the web process with torch/ASR.
+
+### Storage and backups
+
+- Data on LXC disk or bind mount.
+- Nightly `sqlite3 .backup` + restic/Proxmox backup.
+- Retention: keep notes/transcripts; delete audio after N days unless starred.
+- SQLite WAL, `busy_timeout=5000`, local disk only.
+
+### Security
+
+- Web login: single admin user, Argon2, signed session cookie, CSRF.
+- API: per-device bearer token, hashed server-side; revoke by deleting.
+- Rate-limit login/upload; upload size limit; path traversal protection.
+- Secrets in `/etc/lecture-notes.env` with `0600`, not in the repo/DB.
+- HTTPS via Tailscale; no public ingress.
+- Optional encrypted Proxmox storage/backups.
+
+### One-line LXC installer (community-scripts style)
+
+Ship the homelab app as a Proxmox one-liner, modeled on the community scripts for Jellyfin/AdGuard/etc. Run on the Proxmox host:
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/SurfyCamp84/action-recorder/main/scripts/ct/lecture-notes.sh)"
+```
+
+**UX**
+
+- Whiptail prompts with safe defaults:
+  - CT ID (next free), hostname `lecture-notes`
+  - 2 vCPU, 2048 MB RAM, 2048 MB swap, 32 GB disk
+  - Debian 13 template, bridge, DHCP or static IP
+  - root password or SSH key
+  - optional Tailscale auth key
+- Checks root, `pveversion`, `pct`, internet, and host free RAM; warns if less than ~2 GB is free.
+- Creates an unprivileged Debian 13 LXC with `nesting=1,keyctl=1`, `/dev/net/tun`, starts it.
+- Runs `scripts/install/lecture-notes-install.sh` inside the container.
+- Prints the web URL, generated admin password, and device API token **once**.
+
+**What the installer does inside the LXC**
+
+- Installs Python 3.12/3.13, ffmpeg, pandoc, git, venv, SQLite, build tools.
+- Creates a `lecture` service user and `/opt/lecture-notes`.
+- Downloads the pinned release/tarball of the app.
+- Creates `/var/lib/lecture-notes` (audio, transcripts, notes, DB).
+- Installs systemd units for `lecture-notes-web` and `lecture-notes-worker`.
+- Initializes SQLite and creates the admin account.
+- Generates `/etc/lecture-notes.env` with `0600` permissions.
+
+**Tailscale**
+
+- If a tailnet auth key is supplied: install Tailscale, `tailscale up --authkey=...`, bind Uvicorn to `127.0.0.1`, and run `tailscale serve --bg http://127.0.0.1:8000`. Prints `https://<host>.<tailnet>.ts.net`.
+- If no auth key: bind Uvicorn to the LAN address and print `http://<lxc-ip>:8000`; firewall restricts access to the LAN.
+
+**Safety**
+
+- Refuses to overwrite an existing installation; rerunning offers **update/repair**.
+- Never touches other containers.
+- Generates random credentials; no default passwords.
+- A `scripts/update.sh` pulls the latest release, runs migrations, and restarts services.
+- Uninstall = Proxmox destroy; data lives inside the CT.
+
+**Files**
+
+```text
+scripts/
+  ct/lecture-notes.sh              # run on Proxmox host
+  install/lecture-notes-install.sh # run inside the LXC
+  update.sh                        # inside-LXC update
+  README.md                        # one-liner + manual install
+```
+
+This is a standalone installer with the same UX as the community scripts; it does not depend on their framework API. If we later want it listed in the official helper-scripts repo, we can adapt it to their `build.func` conventions.
+
+**Testing**
+
+- Shellcheck the scripts; test `--help`/dry-run paths.
+- Test on the real Proxmox host with a throwaway CT ID, not an existing container.
+- Verify web UI, Tailscale Serve, update, restart, and that data survives a reboot.
+
+---
+
+## 10. API contract (draft)
+
+Auth: `Authorization: Bearer <device-token>` for the app; session cookie for the web UI.
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/api/lectures` | Create lecture (subject, teacher, title, date) |
+| PUT | `/api/lectures/{id}/segments/{index}` | Upload segment (multipart, idempotent, SHA-256) |
+| POST | `/api/lectures/{id}/complete` | Mark recording finished; enqueue processing |
+| GET | `/api/lectures` | List/filter by subject, teacher, status |
+| GET | `/api/lectures/{id}` | Status, metadata, transcript, notes summary |
+| GET | `/api/lectures/{id}/transcript` | Timestamped transcript |
+| GET | `/api/lectures/{id}/notes` | Markdown/JSON notes |
+| GET | `/api/lectures/{id}/notes.docx` | Download DOCX |
+| GET | `/api/lectures/{id}/audio` | Stream/download audio |
+| POST | `/api/lectures/{id}/reprocess` | Re-run notes (and optionally ASR) |
+| GET/POST | `/api/teachers` | Manage teachers |
+| GET/POST | `/api/subjects` | Manage subjects, glossary |
+| GET/POST | `/api/style-samples` | Upload/list style notes |
+| GET | `/api/jobs/{id}` | Job status/progress |
+| GET | `/api/health` | Provider/storage health |
+
+Idempotency: `Idempotency-Key` on POSTs; audio dedupe by SHA-256.
+
+---
+
+## 11. Phases
+
+| Phase | Deliverable | Exit criteria | Estimate |
+|---|---|---|---|
+| **0. Quality spike** | Plain recorder + Python CLI: Groq → notes → DOCX on the 15-min sample and one real lecture | Czech transcript usable; notes useful; exam flags credible; latency/cost known | 1–2 weekends |
+| **1. Server + review UI** | FastAPI + SQLite + worker + upload + chunked Groq + transcript + notes + DOCX + web review queue + one-line Proxmox installer | Installer creates a working LXC on the Proxmox host; 10 lectures processed unattended; failures recover; user can review/correct | 2–4 weeks |
+| **2. Android recorder** | Compose FGS recorder, 5-min ADTS segments, Room, WorkManager upload, status | 20 real sessions; no lost lecture; uploads recover | 2–3 weeks |
+| **3. Style + exam flags** | Style guide/template, keyterms, map-reduce notes, verified flags, teacher/subject metadata | Notes match style well enough; flags are evidence-backed | 1–2 weeks |
+| **4. Phone viewer** | Read-only notes/transcript in the app, playback, status, optional ntfy | User can review a lecture on the phone | 1 week |
+| **5. Optional diarization** | ElevenLabs Scribe or pyannote, speaker review, teacher profile | Only if notes are polluted by student talk; measurable improvement | 2–4 weeks |
+| **6. Polish** | Backups, retention, search, PDF, slides, local ASR fallback | Stable personal use | ongoing |
+
+**Do not build the Android app first.** The server/review path proves whether the notes are worth reading. The phone app is a capture and display layer.
+
+---
+
+## 12. Realism check
+
+### Realistic
+
+- Groq Whisper for Czech, free tier for 1–2 lectures/day, chunked.
+- FastAPI + SQLite + DB-backed worker in a 2 vCPU/2 GB LXC (4 GB comfortable).
+- Jinja/HTMX review UI.
+- Kotlin/Compose recorder with FGS and segmented upload.
+- Notes from a style guide + template + short excerpts; good structure, not perfect.
+- Conservative exam flags from explicit cues/repetition.
+
+### Main risks
+
+1. **Czech ASR quality on far-field classroom audio.** This is the ceiling. A phone in a pocket/backpack will produce 20–35% WER and bad notes. Put the phone on the desk/front row; consider a cheap lavalier later. Test on real lectures.
+2. **Audio capture reliability on Samsung.** Segmenting + battery settings + tests. Expect some OEM weirdness.
+3. **Groq free-tier limits/terms.** Chunk, cache, track quota, keep Cloudflare/ElevenLabs/local fallbacks.
+4. **Note grounding.** LLMs invent exam hints. Require quotes/timestamps, conservative flags, human confirmation.
+5. **Style imitation from few samples.** Use a style guide + template; do not promise cloning.
+6. **Consent/privacy.** Lecture audio contains the teacher's and classmates' voices. Add a recording indicator, consent record, retention, and deletion. Check school/uni policy.
+7. **Host memory pressure.** The Proxmox host has 8 GB total and already runs other services, with >2 GB currently free. A 2 GB LXC fits but leaves little headroom if another service grows. Mitigation: monitor `free -h`, use `MemoryMax`, keep swap, and add RAM if this becomes a daily tool.
+8. **2 GB RAM is tight but workable.** FastAPI + worker + ffmpeg + pandoc can peak around 1.2–1.8 GB. Stream uploads, sequential chunks, `MemoryMax`, and swap keep it stable; 4 GB is the comfortable upgrade.
+9. **Installer edge cases.** Proxmox versions, Debian template names, bridge/static IP, existing CT IDs, and low host RAM can break a naive script. Mitigation: whiptail defaults, preflight checks, no overwrite, test on the real host with a throwaway CT, shellcheck.
+10. **Scope.** Two apps + pipeline is a lot. Phase 0/1 first; the phone app last.
+
+### Effort estimate
+
+- Phase 0: 1–2 weekends.
+- Phase 1: 2–4 weeks part-time.
+- Phase 2: 2–3 weeks part-time.
+- Full v1: ~1–2 months part-time, assuming no major surprises.
+- Full original vision with diarization/style polish: 3–6 months. The phased plan deliberately cuts that.
+
+---
+
+## 13. Open questions
+
+1. **Proxmox host:** what is already running, and what does `free -h` show? Confirm >2 GB free for a 2 vCPU / 2 GB LXC + 2 GB swap.
+2. **Samsung model and Android version.**
+3. **15-minute recording:** path, speaker count, teacher share, room.
+4. **Style samples:** 2–5 notes, digital/handwritten.
+5. **Teacher/subject list.**
+6. **Groq API key** and **OpenCode Go key** ready?
+7. **Tailscale** on LXC or host?
+8. **Consent/school policy:** are you allowed to record? Do classmates appear?
+9. **Email `.docx`** required, or is web/app enough?
+10. **Audio retention:** keep for playback or delete after notes?
+11. **AAC ADTS support** on the Samsung; test before committing.
+12. **Sideload APK only?**
+13. **Installer URL:** where will the repo live (GitHub/GitLab), public or private? Default CT ID/hostname/bridge/IP for the one-liner?
+
+---
+
+## 14. Success criteria for v1
+
+- A 90-minute lecture records with the screen off and is not lost.
+- It uploads over Tailscale and processes without manual file copying.
+- Groq transcribes Czech with useful technical terms.
+- Notes are in Czech, structured, and useful without speaker labels.
+- Exam flags have quotes/timestamps and are easy to confirm/reject.
+- The `.docx` downloads/emails; notes/transcript are visible in the app.
+- Everything is organized by teacher and subject.
+- Marginal cost is ~€0 for normal use; fallbacks are documented.
+- Backups, retention, and delete work.
+- The one-line Proxmox installer creates a working LXC on a clean CT without touching existing containers.
+- Updating the app from the installer/`update.sh` preserves the database and notes.
