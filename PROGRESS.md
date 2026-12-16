@@ -28,6 +28,7 @@ Plan: `PLAN.md`
 | 2026-12-09 | Build order: quality spike → server/review UI → Android recorder → phone viewer → optional diarization | Prove value before building UX |
 | 2026-12-15 | Homelab app ships with a **one-line Proxmox LXC installer** (community-scripts style) | Same UX as Jellyfin/AdGuard helper scripts; installs CT, app, services, Tailscale; supports update/repair |
 | 2026-12-15 | Public GitHub repo: `SurfyCamp84/action-recorder` | Raw installer one-liner needs unauthenticated access; secrets/audio/samples stay git-ignored |
+| 2026-12-16 | Phone: Samsung Galaxy A52, Android 14 / One UI 6.1; consent confirmed | Latest OS the A52 supports; Android 14 FGS rules apply; user confirms recording consent |
 | 2026-12-09 | Optional diarization path later: ElevenLabs Scribe or pyannote | Scribe gives ASR + diarization in one call; pyannote is local/free but slow |
 
 ---
@@ -83,7 +84,8 @@ Plan: `PLAN.md`
 - Groq account/API key not set up.
 - OpenCode Go API key assumed available via the existing subscription (confirm).
 - Proxmox host: 8 GB RAM total, already running other services, >2 GB currently free.
-- Samsung model/Android version unknown.
+- Phone: Samsung Galaxy A52, Android 14 / One UI 6.1 (latest it supports). Android 14 FGS-mic rules apply.
+- Consent: confirmed by user; still add recording indicator + consent record + retention policy.
 - AAC ADTS support on the Samsung untested.
 
 ---
@@ -93,7 +95,7 @@ Plan: `PLAN.md`
 ### Blocking inputs
 
 1. **Proxmox host:** what is already running, and what does `free -h` / `pct list` show? Confirm >2 GB free for a 2 vCPU / 2 GB LXC + 2 GB swap.
-2. **Samsung model and Android version.**
+2. **Phone confirmed:** Galaxy A52 / Android 14 — test FGS + ADTS + Samsung battery settings in the Android phase.
 3. **15-minute recording:** path, speaker count, teacher share, room.
 4. **Groq account:** sign up, create key, enable ZDR, confirm limits.
 5. **OpenCode Go key:** confirm `OPENCODE_API_KEY` works against `https://opencode.ai/inference/go/openai/v1`.
@@ -152,7 +154,7 @@ Plan: `PLAN.md`
 ## 6. Open questions
 
 1. Proxmox host: what's running, and what's actually free? Confirm 2 vCPU / 2 GB + 2 GB swap fits.
-2. Samsung model/Android version.
+2. Galaxy A52 / Android 14 — confirmed; test FGS + ADTS later.
 3. 15-min sample path and speaker details.
 4. Style samples: how many, format, handwritten?
 5. Teacher/subject list.
@@ -174,3 +176,4 @@ Plan: `PLAN.md`
 - **2026-12-09** — v0.3.2: host is 8 GB total with existing services; LXC target lowered to 2 vCPU / 1.5 GB + 2 GB swap. Added one-shot worker, host memory-pressure risk, and preflight checks.
 - **2026-12-09** — v0.3.3: host has >2 GB free; LXC target set to 2 vCPU / 2 GB + 2 GB swap. Persistent worker is fine; one-shot remains a fallback.
 - **2026-12-15** — v0.3.4: added one-line Proxmox LXC installer (community-scripts style) to the plan: `ct` create script, in-LXC install script, update/repair, optional Tailscale Serve, generated credentials, preflight checks. Added to Phase 1 and README.
+- **2026-12-16** — recorded Galaxy A52 / Android 14 / One UI 6.1, consent confirmed, recording + style PDF received and stored under `samples/` (git-ignored), public repo created and README expanded.

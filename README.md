@@ -124,7 +124,7 @@ PROGRESS.md
 - OpenCode Go API key
 - 2–5 past notes for style
 - Teacher/subject list
-- Samsung model + Android version
+- Samsung Galaxy A52 / Android 14 — confirmed
 - Proxmox host `free -h` / `pct list` output
 - Consent/school policy for recording
 

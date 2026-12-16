@@ -51,7 +51,7 @@ Two apps:
 
 | Topic | Decision |
 |---|---|
-| Phone | Samsung / One UI (model TBD) |
+| Phone | Samsung Galaxy A52, Android 14 / One UI 6.1 (latest supported) |
 | Recorder app | Native Kotlin + Jetpack Compose |
 | Homelab app | FastAPI + SQLite + Jinja/HTMX in a Proxmox LXC |
 | ASR | Groq Whisper large-v3 (free tier), chunked |
@@ -64,7 +64,7 @@ Two apps:
 | Delivery | Web UI + Android viewer; Gmail `.docx` optional |
 | Style | Style guide + template + 1–2 short excerpts, not cloning |
 | Exam flags | Explicit cues + repetition, quote + timestamp, human-confirmed |
-| Consent | Recording indicator + consent record + retention policy |
+| Consent | Confirmed by user; still add recording indicator + consent record + retention policy |
 
 ### Why speaker labeling is deferred
 
@@ -608,7 +608,7 @@ Idempotency: `Idempotency-Key` on POSTs; audio dedupe by SHA-256.
 ## 13. Open questions
 
 1. **Proxmox host:** what is already running, and what does `free -h` show? Confirm >2 GB free for a 2 vCPU / 2 GB LXC + 2 GB swap.
-2. **Samsung model and Android version.**
+2. **Android device:** Galaxy A52, Android 14 / One UI 6.1 — confirmed.
 3. **15-minute recording:** path, speaker count, teacher share, room.
 4. **Style samples:** 2–5 notes, digital/handwritten.
 5. **Teacher/subject list.**
