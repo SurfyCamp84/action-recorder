@@ -1,7 +1,7 @@
 # Action Recorder — Plan
 
-Status: v0.3.4 — two apps, speaker labeling deferred, one-line installer planned
-Last updated: 2026-12-15
+Status: v0.3.5 — two apps, speaker labeling deferred, universal one-line installer
+Last updated: 2026-12-16
 Owner: personal project
 Project folder: `/root/projects/Action Recorder - (school-meeting note taking recorder app)`
 
@@ -465,7 +465,7 @@ DB-backed job runner:
 - HTTPS via Tailscale; no public ingress.
 - Optional encrypted Proxmox storage/backups.
 
-### One-line LXC installer (community-scripts style)
+### One-line LXC installer (community-scripts style, universal)
 
 Ship the homelab app as a Proxmox one-liner, modeled on the community scripts for Jellyfin/AdGuard/etc. Run on the Proxmox host:
 
@@ -473,18 +473,41 @@ Ship the homelab app as a Proxmox one-liner, modeled on the community scripts fo
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/SurfyCamp84/action-recorder/main/scripts/ct/lecture-notes.sh)"
 ```
 
-**UX**
+**Installer UX — like community scripts**
 
-- Whiptail prompts with safe defaults:
-  - CT ID (next free), hostname `lecture-notes`
-  - 2 vCPU, 2048 MB RAM, 2048 MB swap, 32 GB disk
-  - Debian 13 template, bridge, DHCP or static IP
-  - root password or SSH key
-  - optional Tailscale auth key
-- Checks root, `pveversion`, `pct`, internet, and host free RAM; warns if less than ~2 GB is free.
-- Creates an unprivileged Debian 13 LXC with `nesting=1,keyctl=1`, `/dev/net/tun`, starts it.
-- Runs `scripts/install/lecture-notes-install.sh` inside the container.
-- Prints the web URL, generated admin password, and device API token **once**.
+1. **Welcome / detection screen** — detects Proxmox (`pveversion`, `pct`, `pvesm`, bridges, next free CT ID, available Debian templates).
+2. **Install settings screen (whiptail/dialog)** — every value editable:
+   - CT ID (next free), hostname `lecture-notes`
+   - **CPU cores** (default 2; range 1–8)
+   - **RAM MB** (default 2048; range 1024–16384)
+   - **Swap MB** (default 2048; range 0–8192)
+   - **Disk GB** (default 32; range 8–256)
+   - OS template (Debian 13; auto-download if missing; Debian 12 fallback)
+   - Storage (auto-detected, e.g. `local-lvm`, `local-zfs`)
+   - Bridge (auto-detected, e.g. `vmbr0`)
+   - Network: DHCP, or static CIDR + gateway + DNS
+   - Root password or SSH public key
+   - Unprivileged container (default yes)
+   - Tailscale auth key (optional)
+   - App port (default 8000)
+3. **Confirmation summary** — show every selected value; Back / Change / Install.
+4. **Non-interactive overrides** for automation: `CTID=... CPU=... RAM=... SWAP=... DISK=... BRIDGE=... STORAGE=... IP=... TAILSCALE_AUTHKEY=... NONINTERACTIVE=1`.
+5. **Resource guard** — if CPU/RAM/disk exceed host free resources, warn clearly and require confirmation.
+6. **Create / install** — checks root, `pveversion`, `pct`, internet, and host free RAM; creates an unprivileged LXC with `nesting=1,keyctl=1`, `/dev/net/tun`; runs `scripts/install/lecture-notes-install.sh` inside it.
+7. **Finish** — prints the web URL, generated admin password, and device API token **once**.
+
+**Universal / portable design**
+
+- The app is host-agnostic. One core installer, `scripts/install/lecture-notes-install.sh`, works on **any Debian/Ubuntu systemd host** — LXC, VM, or bare metal — with venv + systemd; it has no Proxmox dependency.
+- The Proxmox `scripts/ct/lecture-notes.sh` is only a wrapper: show the TUI, create the CT, then call the same install script inside it.
+- **Install modes** (same scripts, different entry point):
+  - `proxmox-lxc` — create a new LXC (default one-liner).
+  - `existing-lxc` — run the install script inside an existing Debian/Ubuntu container.
+  - `linux` — Debian/Ubuntu VM or bare metal with systemd.
+  - `docker` — later: `docker-compose.yml` + `/data` volume for VPS/NAS/other homelab; same app, env config, no Proxmox.
+- Auto-detect storage, bridge, template, next CT ID, and PVE version; no host-specific values hard-coded. Works on Proxmox VE 8/9+ and Debian 12/13 templates.
+- Installer saves its choices in `/etc/lecture-notes/install.conf` so update/re-run can reuse them.
+- Keep the app container-friendly (env configuration, `/data` volume, port 8000) so the Docker mode is easy to add later.
 
 **What the installer does inside the LXC**
 
@@ -513,18 +536,21 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/SurfyCamp84/action-recor
 
 ```text
 scripts/
-  ct/lecture-notes.sh              # run on Proxmox host
-  install/lecture-notes-install.sh # run inside the LXC
-  update.sh                        # inside-LXC update
-  README.md                        # one-liner + manual install
+  ct/lecture-notes.sh              # Proxmox host: TUI + create CT + run install
+  install/lecture-notes-install.sh # target host: Debian/Ubuntu systemd/venv install
+  update.sh                        # target host: update + migrations
+  docker-compose.yml               # later: non-Proxmox portable mode
+  README.md                        # one-liner + all install modes
 ```
 
-This is a standalone installer with the same UX as the community scripts; it does not depend on their framework API. If we later want it listed in the official helper-scripts repo, we can adapt it to their `build.func` conventions.
+This is a standalone installer with the same UX as the community scripts (whiptail, create CT → install, summary, update); it does not depend on their framework API. If we later want it listed in the official helper-scripts repo, we can adapt it to their `build.func` conventions.
 
 **Testing**
 
-- Shellcheck the scripts; test `--help`/dry-run paths.
+- Shellcheck the scripts; test `--help`, non-interactive mode, and dry-run paths.
 - Test on the real Proxmox host with a throwaway CT ID, not an existing container.
+- Test different setting combos (1 vCPU / 1024 MB, 2 vCPU / 2048 MB, static IP, DHCP, no Tailscale).
+- Test the core install script on a disposable Debian 12/13 container/VM (non-Proxmox) to prove portability.
 - Verify web UI, Tailscale Serve, update, restart, and that data survives a reboot.
 
 ---
@@ -560,7 +586,7 @@ Idempotency: `Idempotency-Key` on POSTs; audio dedupe by SHA-256.
 | Phase | Deliverable | Exit criteria | Estimate |
 |---|---|---|---|
 | **0. Quality spike** | Plain recorder + Python CLI: Groq → notes → DOCX on the 15-min sample and one real lecture | Czech transcript usable; notes useful; exam flags credible; latency/cost known | 1–2 weekends |
-| **1. Server + review UI** | FastAPI + SQLite + worker + upload + chunked Groq + transcript + notes + DOCX + web review queue + one-line Proxmox installer | Installer creates a working LXC on the Proxmox host; 10 lectures processed unattended; failures recover; user can review/correct | 2–4 weeks |
+| **1. Server + review UI** | FastAPI + SQLite + worker + upload + chunked Groq + transcript + notes + DOCX + web review queue + TUI one-line Proxmox installer (CPU/RAM/swap/disk settings) + portable Debian/Ubuntu install script | Installer creates a working LXC with the chosen settings; core script works on a plain Debian CT/VM; 10 lectures processed unattended; failures recover; user can review/correct | 2–4 weeks |
 | **2. Android recorder** | Compose FGS recorder, 5-min ADTS segments, Room, WorkManager upload, status | 20 real sessions; no lost lecture; uploads recover | 2–3 weeks |
 | **3. Style + exam flags** | Style guide/template, keyterms, map-reduce notes, verified flags, teacher/subject metadata | Notes match style well enough; flags are evidence-backed | 1–2 weeks |
 | **4. Phone viewer** | Read-only notes/transcript in the app, playback, status, optional ntfy | User can review a lecture on the phone | 1 week |
@@ -592,7 +618,7 @@ Idempotency: `Idempotency-Key` on POSTs; audio dedupe by SHA-256.
 6. **Consent/privacy.** Lecture audio contains the teacher's and classmates' voices. Add a recording indicator, consent record, retention, and deletion. Check school/uni policy.
 7. **Host memory pressure.** The Proxmox host has 8 GB total and already runs other services, with >2 GB currently free. A 2 GB LXC fits but leaves little headroom if another service grows. Mitigation: monitor `free -h`, use `MemoryMax`, keep swap, and add RAM if this becomes a daily tool.
 8. **2 GB RAM is tight but workable.** FastAPI + worker + ffmpeg + pandoc can peak around 1.2–1.8 GB. Stream uploads, sequential chunks, `MemoryMax`, and swap keep it stable; 4 GB is the comfortable upgrade.
-9. **Installer edge cases.** Proxmox versions, Debian template names, bridge/static IP, existing CT IDs, and low host RAM can break a naive script. Mitigation: whiptail defaults, preflight checks, no overwrite, test on the real host with a throwaway CT, shellcheck.
+9. **Installer edge cases.** Proxmox versions, Debian template names, bridge/static IP, existing CT IDs, and low host RAM can break a naive script. Mitigation: whiptail settings screen with editable CPU/RAM/swap/disk and preflight checks, no overwrite, non-interactive overrides, test on the real host with a throwaway CT, test core install on plain Debian, shellcheck.
 10. **Scope.** Two apps + pipeline is a lot. Phase 0/1 first; the phone app last.
 
 ### Effort estimate
@@ -634,5 +660,6 @@ Idempotency: `Idempotency-Key` on POSTs; audio dedupe by SHA-256.
 - Everything is organized by teacher and subject.
 - Marginal cost is ~€0 for normal use; fallbacks are documented.
 - Backups, retention, and delete work.
-- The one-line Proxmox installer creates a working LXC on a clean CT without touching existing containers.
+- The one-line Proxmox installer shows a settings screen (CPU/RAM/swap/disk/network) and creates a working LXC on a clean CT without touching existing containers.
+- The core install script also works on a plain Debian/Ubuntu host without Proxmox (portable install mode).
 - Updating the app from the installer/`update.sh` preserves the database and notes.

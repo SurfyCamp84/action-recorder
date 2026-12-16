@@ -4,7 +4,7 @@ A personal Czech lecture recorder and note-taking pipeline.
 
 Record a lecture on an Android phone with the screen off, upload it to a homelab LXC over Tailscale, transcribe it with **Groq Whisper**, generate notes in your own style with **DeepSeek via OpenCode Go**, and read the notes/transcript by teacher and subject in the web UI or app.
 
-**Status:** planning v0.3.4 — Phase 0 next, no code yet.  
+**Status:** planning v0.3.5 — Phase 0 next, no code yet.  
 **Docs:** [PLAN.md](PLAN.md) · [PROGRESS.md](PROGRESS.md)  
 **Repo:** [SurfyCamp84/action-recorder](https://github.com/SurfyCamp84/action-recorder)
 
@@ -74,7 +74,7 @@ Phone recording (5-min AAC segments)
 | Documents | Markdown → DOCX via pandoc |
 | Network | Tailscale + `tailscale serve` HTTPS |
 | Hosting | Proxmox LXC, 2 vCPU / 2 GB RAM + 2 GB swap, no GPU |
-| Installer | One-line Proxmox LXC installer (community-scripts style) |
+| Installer | One-line Proxmox LXC installer (community-scripts style) with TUI settings for CPU/RAM/swap/disk/network; portable Debian/Ubuntu install script |
 
 ---
 
@@ -86,7 +86,9 @@ On the Proxmox host:
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/SurfyCamp84/action-recorder/main/scripts/ct/lecture-notes.sh)"
 ```
 
-> The installer script is not pushed yet — this one-liner goes live in Phase 1. It will create a 2 vCPU / 2 GB Debian 13 LXC with the app, web UI, worker, and optional Tailscale Serve.
+> The installer script is not pushed yet — this one-liner goes live in Phase 1. It opens a whiptail settings screen where you choose CT ID, hostname, CPU cores, RAM, swap, disk, storage, bridge, network, root password/SSH key, app port, and optional Tailscale auth key.
+
+The same install script works on a plain Debian/Ubuntu LXC, VM, or bare metal host. Docker Compose is a planned later mode for VPS/NAS/other homelabs.
 
 ---
 
@@ -95,7 +97,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/SurfyCamp84/action-recor
 | Phase | What |
 |---|---|
 | **0. Quality spike** | Plain recorder + Python CLI: Groq → notes → DOCX on the 15-min sample. No app, no web UI. |
-| **1. Server + review UI + installer** | FastAPI, SQLite, worker, upload, chunked Groq, transcript, notes, DOCX, review queue, one-line Proxmox installer. |
+| **1. Server + review UI + installer** | FastAPI, SQLite, worker, upload, chunked Groq, transcript, notes, DOCX, review queue, TUI one-line Proxmox installer (CPU/RAM/swap/disk settings), portable Debian/Ubuntu install. |
 | **2. Android recorder** | FGS recording, 5-min segments, upload queue, library/status. |
 | **3. Style + exam flags** | Style guide/template, keyterms, map-reduce notes, verified flags, teacher/subject metadata. |
 | **4. Phone viewer** | Read-only notes/transcript/playback in the app. |

@@ -1,7 +1,7 @@
 # Action Recorder — Progress
 
-Status: v0.3.4 plan written; Phase 0 not started
-Last updated: 2026-12-15
+Status: v0.3.5 plan written; Phase 0 not started
+Last updated: 2026-12-16
 Plan: `PLAN.md`
 
 > This project pivoted from the earlier "school meeting action log" idea to a personal Czech lecture recorder + homelab notes pipeline.
@@ -27,6 +27,8 @@ Plan: `PLAN.md`
 | 2026-12-09 | Network: Tailscale + `tailscale serve` HTTPS | No public ingress |
 | 2026-12-09 | Build order: quality spike → server/review UI → Android recorder → phone viewer → optional diarization | Prove value before building UX |
 | 2026-12-15 | Homelab app ships with a **one-line Proxmox LXC installer** (community-scripts style) | Same UX as Jellyfin/AdGuard helper scripts; installs CT, app, services, Tailscale; supports update/repair |
+| 2026-12-16 | Installer gets a **whiptail settings screen**: CT ID, hostname, CPU, RAM, swap, disk, storage, bridge, network, root auth, port, Tailscale key | User can choose resources per install; not hard-coded to this host |
+| 2026-12-16 | Installer is **universal/portable**: Proxmox LXC wrapper + core Debian/Ubuntu systemd install; Docker Compose later | Install on another Proxmox host, VM, bare metal, or VPS/NAS later |
 | 2026-12-15 | Public GitHub repo: `SurfyCamp84/action-recorder` | Raw installer one-liner needs unauthenticated access; secrets/audio/samples stay git-ignored |
 | 2026-12-16 | Phone: Samsung Galaxy A52, Android 14 / One UI 6.1; consent confirmed | Latest OS the A52 supports; Android 14 FGS rules apply; user confirms recording consent |
 | 2026-12-09 | Optional diarization path later: ElevenLabs Scribe or pyannote | Scribe gives ASR + diarization in one call; pyannote is local/free but slow |
@@ -120,7 +122,7 @@ Plan: `PLAN.md`
 - [ ] Scaffold `server/` (FastAPI, SQLite, worker, web UI).
 - [ ] Deploy the LXC + Tailscale.
 - [ ] Build upload + review queue + notes + DOCX.
-- [ ] Write the one-line installer: `scripts/ct/lecture-notes.sh`, `scripts/install/lecture-notes-install.sh`, `scripts/update.sh`; test on a throwaway CT on the real Proxmox host.
+- [ ] Write the universal installer: `scripts/ct/lecture-notes.sh` (Proxmox TUI: CPU/RAM/swap/disk/network etc.), `scripts/install/lecture-notes-install.sh` (works on plain Debian/Ubuntu), `scripts/update.sh`; test on a throwaway CT on the Proxmox host and a disposable Debian VM/CT.
 - [ ] Build the Android recorder and upload queue.
 - [ ] Add the thin phone notes/transcript viewer.
 - [ ] Only then consider optional diarization.
@@ -165,7 +167,7 @@ Plan: `PLAN.md`
 10. Audio retention: keep for playback or delete after notes?
 11. AAC ADTS support on the Samsung.
 12. Sideload APK only?
-13. Installer repo URL: **public `SurfyCamp84/action-recorder`** (raw one-liner works once `scripts/` is pushed). Default CT ID/hostname/bridge/IP still to pick during install.
+13. Installer repo URL: **public `SurfyCamp84/action-recorder`** (raw one-liner works once `scripts/` is pushed). TUI will let the user pick CT ID, hostname, CPU/RAM/swap/disk/bridge/IP; non-interactive env overrides too.
 
 ---
 
@@ -177,3 +179,4 @@ Plan: `PLAN.md`
 - **2026-12-09** — v0.3.3: host has >2 GB free; LXC target set to 2 vCPU / 2 GB + 2 GB swap. Persistent worker is fine; one-shot remains a fallback.
 - **2026-12-15** — v0.3.4: added one-line Proxmox LXC installer (community-scripts style) to the plan: `ct` create script, in-LXC install script, update/repair, optional Tailscale Serve, generated credentials, preflight checks. Added to Phase 1 and README.
 - **2026-12-16** — recorded Galaxy A52 / Android 14 / One UI 6.1, consent confirmed, recording + style PDF received and stored under `samples/` (git-ignored), public repo created and README expanded.
+- **2026-12-16** — installer spec expanded: community-scripts-style whiptail settings screen (CPU/RAM/swap/disk/storage/bridge/network/root auth/port/Tailscale), non-interactive overrides, portable core install for any Debian/Ubuntu host, Docker Compose later.
