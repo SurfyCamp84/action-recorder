@@ -4,7 +4,7 @@ A personal Czech lecture recorder and note-taking pipeline.
 
 Record a lecture on an Android phone with the screen off, upload it to a homelab LXC over Tailscale, transcribe it with **Groq Whisper**, generate notes in your own style with **DeepSeek via OpenCode Go**, and read the notes/transcript by teacher and subject in the web UI or app.
 
-**Status:** planning v0.3.5 — Phase 0 next, no code yet.  
+**Status:** planning v0.3.7 — Phase 0 quality spike complete.  
 **Docs:** [PLAN.md](PLAN.md) · [PROGRESS.md](PROGRESS.md)  
 **Repo:** [SurfyCamp84/action-recorder](https://github.com/SurfyCamp84/action-recorder)
 
@@ -52,7 +52,7 @@ Phone recording (5-min AAC segments)
 │ SQLite WAL + DB-backed worker               │
 │ ffmpeg → Groq Whisper (chunked)             │
 │ OpenCode Go / DeepSeek → notes JSON         │
-│ pandoc → DOCX                               │
+│ styled renderer → DOCX                      │
 │ Tailscale Serve (no public ports)           │
 └──────────────┬──────────────────────────────┘
                │
@@ -71,7 +71,7 @@ Phone recording (5-min AAC segments)
 | Homelab | Debian 13 LXC, Python 3.12/3.13, FastAPI, SQLite, DB-backed worker, Jinja2 + HTMX + Tailwind |
 | ASR | Groq Whisper large-v3 (free tier, chunked); fallbacks: Cloudflare, ElevenLabs, local Whisper |
 | Notes | DeepSeek V4.1 Flash via OpenCode Go |
-| Documents | Markdown → DOCX via pandoc |
+| Documents | Markdown + JSON → DOCX via styled renderer (Comfortaa, hyphen bullets, wide margins) |
 | Network | Tailscale + `tailscale serve` HTTPS |
 | Hosting | Proxmox LXC, 2 vCPU / 2 GB RAM + 2 GB swap, no GPU |
 | Installer | One-line Proxmox LXC installer (community-scripts style) with TUI settings for CPU/RAM/swap/disk/network; portable Debian/Ubuntu install script |

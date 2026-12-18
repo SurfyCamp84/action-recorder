@@ -1,7 +1,7 @@
 # Action Recorder — Plan
 
-Status: v0.3.5 — two apps, speaker labeling deferred, universal one-line installer
-Last updated: 2026-12-16
+Status: v0.3.7 — two apps, speaker labeling deferred, Phase 0 quality spike complete
+Last updated: 2026-12-18
 Owner: personal project
 Project folder: `/root/projects/Action Recorder - (school-meeting note taking recorder app)`
 
@@ -55,7 +55,7 @@ Two apps:
 | Recorder app | Native Kotlin + Jetpack Compose |
 | Homelab app | FastAPI + SQLite + Jinja/HTMX in a Proxmox LXC |
 | ASR | Groq Whisper large-v3 (free tier), chunked |
-| Notes | DeepSeek V4.1 Flash via OpenCode Go |
+| Notes | DeepSeek V4.1 Flash (1214) via OpenCode Go; `reasoning_effort` = `high` or `max`; **no other OpenCode Go models** |
 | Speaker labels | **Deferred**; full transcript in v1 |
 | Student questions | Optional "Q&A / clarifications" section in notes |
 | Organization | Teacher + subject |
@@ -106,7 +106,7 @@ If we add it later, the cheapest path is **ElevenLabs Scribe v3** (ASR + diariza
 │ ffmpeg → 16 kHz mono FLAC                                   │
 │ Groq Whisper large-v3 → chunked transcript with timestamps  │
 │ OpenCode Go DeepSeek → notes JSON                           │
-│ pandoc → DOCX                                               │
+│ styled renderer → DOCX (python-docx)                         │
 │ optional Gmail SMTP + ntfy                                  │
 │                                                             │
 │ storage: /var/lib/lecture-notes/{teacher}/{subject}/{date}/ │
@@ -212,7 +212,7 @@ No diarization in this flow. Student questions are handled by the prompt:
 | Audio | ffmpeg |
 | ASR | Groq Whisper large-v3 (cloud); adapters for Cloudflare/ElevenLabs/local |
 | Notes | OpenCode Go API (DeepSeek V4.1 Flash) |
-| Documents | Markdown → DOCX via pandoc + `reference.docx`; PDF later |
+| Documents | Markdown + JSON → DOCX via styled `python-docx` renderer (Comfortaa/hyphen bullets); pandoc available for generic DOCX; PDF later |
 | Email | Optional Gmail SMTP app password |
 | Notifications | Optional ntfy |
 | Network | Tailscale TUN + `tailscale serve --bg http://127.0.0.1:8000` |
@@ -291,6 +291,8 @@ Use UUIDs for folders; store names in the DB. Never use teacher/subject names as
 
 ## 7. Notes generation
 
+> **Hard rule — OpenCode Go:** the OpenCode Go key is used **only** for `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash 1214), with `reasoning_effort` set to **`high` or `max`**. Never call any other model from the OpenCode Go key. If DeepSeek fails, stop and report — do not fall back to another OpenCode model. The key never goes to the phone or the browser.
+
 ### Style approach
 
 Do **not** promise "clone my style" from one sample. Use:
@@ -358,8 +360,7 @@ This keeps the middle of the lecture from disappearing and makes grounding possi
 
 ### Rendering
 
-- JSON → Markdown with a deterministic Jinja template.
-- Markdown → DOCX with pandoc + custom `reference.docx`.
+- JSON → Markdown with a deterministic template, and DOCX via a styled `python-docx` renderer that matches Comfortaa, hyphen bullets, tab stops/indents, margins and underlined headings. Pandoc + `reference.docx` stays available for generic DOCX exports.
 - Optional PDF later via Typst.
 - Store prompt/model/version hashes for reproducibility.
 

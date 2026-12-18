@@ -1,7 +1,7 @@
 # Action Recorder — Progress
 
-Status: v0.3.5 plan written; Phase 0 not started
-Last updated: 2026-12-16
+Status: v0.3.7 — Phase 0 quality spike complete; user review pending
+Last updated: 2026-12-18
 Plan: `PLAN.md`
 
 > This project pivoted from the earlier "school meeting action log" idea to a personal Czech lecture recorder + homelab notes pipeline.
@@ -21,6 +21,7 @@ Plan: `PLAN.md`
 | 2026-12-09 | ASR: Groq Whisper large-v3, chunked 8–10 min | Free tier; ~189× real time; 25 MB/file limit |
 | 2026-12-09 | **Speaker diarization deferred** | Teacher talks 90%+; student questions only sometimes useful; pyannote CPU is 2–4 h/lecture; consent complexity |
 | 2026-12-09 | Notes: DeepSeek V4.1 Flash via OpenCode Go | Already paid; cheap; zero-retention model |
+| 2026-12-18 | **OpenCode Go hard rule:** only `deepseek-v4.1-flash` (1214), `reasoning_effort` = `high` or `max`; never any other OpenCode Go model | User requirement; no fallback to other models from that key |
 | 2026-12-09 | Style: style guide + template + 1–2 short excerpts | More reliable than cloning from few samples |
 | 2026-12-09 | Exam flags: explicit cues + repetition, quote + timestamp, human-confirmed | Avoid invented exam predictions |
 | 2026-12-09 | Organization: teacher + subject | Matches how lectures are reviewed |
@@ -78,44 +79,44 @@ Plan: `PLAN.md`
 
 ## 3. Current state
 
-- `PLAN.md` rewritten for v0.3 (two apps, no diarization in v1).
-- `README.md` updated to the new project.
-- No code written yet.
-- Existing 15-minute teacher recording available (path TBD).
-- No style notes collected yet.
-- Groq account/API key not set up.
-- OpenCode Go API key assumed available via the existing subscription (confirm).
-- Proxmox host: 8 GB RAM total, already running other services, >2 GB currently free.
-- Phone: Samsung Galaxy A52, Android 14 / One UI 6.1 (latest it supports). Android 14 FGS-mic rules apply.
+- `PLAN.md` at v0.3.7; two apps, speaker labeling deferred, Phase 0 spike complete.
+- `phase0/` scripts exist: `common.py`, `transcribe.py`, `notes.py`, `render.py`, `pipeline.py`, `style_guide.md`, `requirements.txt`, `README.md`.
+- `.env` exists with mode 600 and is git-ignored; Groq and OpenCode Go keys tested; uploaded `keys.txt` deleted; no keys in git.
+- Sample and style PDF are stored under `samples/` (git-ignored). Tools installed: ffmpeg, pandoc, pip, venv, requests, python-docx, python-dotenv.
+- Phase 0 output is in `samples/phase0-output/` (git-ignored): `transcript.json`, `transcript.txt`, `notes.json`, `notes.md`, `notes.docx`, `notes.meta.json`, `run.json`.
+- Groq ASR: 95 segments / 1074 words / 6460 chars; two silence-aligned chunks at 426.4 s + 410.4 s; 22.8 s wall; $0.
+- DeepSeek via OpenCode Go: model `deepseek-v4.1-flash` (1214), effort `max`; 237.5 s; 28,630 completion tokens incl. 25,038 reasoning; Go billing, list cost $0.01724; finish `stop`.
+- Notes result: 5 sections, 6 terms, 4 exam flags (3 "possible", 1 "exclusion"), 1 Q&A. First `max` attempt hit the 24k token cap with 0 content (`finish=length`); reran with a 96k cap and it completed.
+- Total Phase 0 runtime: 260.4 s (~4m20s).
+- Quality: transcript is coherent but rough (quiet/far-field audio); notes are useful and match the requested format, but need user review.
+- Proxmox host: 8 GB RAM total, already running services, >2 GB currently free; exact `free -h` / `pct list` still pending for the installer.
+- Phone: Samsung Galaxy A52, Android 14 / One UI 6.1. Android 14 FGS-mic rules apply.
 - Consent: confirmed by user; still add recording indicator + consent record + retention policy.
 - AAC ADTS support on the Samsung untested.
+- Subject/teacher list still pending.
 
 ---
 
 ## 4. Next actions (ordered)
 
-### Blocking inputs
+### Immediate
 
-1. **Proxmox host:** what is already running, and what does `free -h` / `pct list` show? Confirm >2 GB free for a 2 vCPU / 2 GB LXC + 2 GB swap.
-2. **Phone confirmed:** Galaxy A52 / Android 14 — test FGS + ADTS + Samsung battery settings in the Android phase.
-3. **15-minute recording:** path, speaker count, teacher share, room.
-4. **Groq account:** sign up, create key, enable ZDR, confirm limits.
-5. **OpenCode Go key:** confirm `OPENCODE_API_KEY` works against `https://opencode.ai/inference/go/openai/v1`.
-6. **Style samples:** 2–5 past notes.
-7. **Teacher/subject list.**
-8. **Consent/school policy** for recording lectures.
+1. **Review Phase 0 outputs** (`samples/phase0-output/notes.md` and `notes.docx`) and decide if the quality is good enough for Phase 1.
+2. If quality is not enough: improve recording placement/mic first; optionally compare ElevenLabs Scribe or retry notes with a tighter prompt/glossary. Do not build app UI around poor audio.
+3. **Teacher/subject list** — needed for organization in the server/app.
+4. **Proxmox `free -h` / `pct list`** — needed before writing/testing the installer.
 
 ### Phase 0 — quality spike
 
-- [ ] Convert the 15-min sample to 16 kHz mono FLAC.
-- [ ] Chunk at silence into 8–10 min pieces.
-- [ ] Transcribe with Groq `whisper-large-v3` (`language=cs`, `verbose_json`, word/segment timestamps).
-- [ ] Merge chunk offsets + dedupe overlap.
-- [ ] Generate notes with OpenCode Go `deepseek-v4.1-flash` using a style guide + 1–2 excerpts.
-- [ ] Render DOCX with pandoc.
-- [ ] Judge Czech quality, technical terms, notes style, timestamps, exam flags.
-- [ ] Record timings/costs in the benchmark log.
-- [ ] Decide whether student Q&A needs its own section or can be ignored.
+- [x] Convert the 15-min sample to 16 kHz mono FLAC.
+- [x] Chunk at silence into 8–10 min pieces.
+- [x] Transcribe with Groq `whisper-large-v3` (`language=cs`, `verbose_json`, word/segment timestamps).
+- [x] Merge chunk offsets (silence-aligned cuts, no overlap).
+- [x] Generate notes with OpenCode Go `deepseek-v4.1-flash` at `reasoning_effort=max` using a style guide.
+- [x] Render Markdown + DOCX with the styled renderer.
+- [x] Record timings/costs in the benchmark log.
+- [x] Decide Q&A: include a short useful Q&A section (1 item in the sample).
+- [ ] Judge Czech quality, notes style, timestamps, exam flags — **user review pending**.
 
 ### Then
 
@@ -133,41 +134,47 @@ Plan: `PLAN.md`
 
 | Date | Test | Provider/model | Audio | Wall time | Cost | Quality (1–5) | Notes |
 |---|---|---|---:|---:|---:|---:|---|
-| — | Czech ASR | Groq whisper-large-v3 | 15 min | — | $0 | — | — |
-| — | Czech ASR | ElevenLabs Scribe v3 (optional comparison) | 15 min | — | ~$0.05 | — | — |
-| — | Notes | DeepSeek V4.1 Flash via OpenCode Go | — | — | — | — | — |
-| — | DOCX | pandoc | — | — | — | — | — |
+| 2026-12-18 | Czech ASR | Groq `whisper-large-v3` | 13:57 (2 chunks) | 22.8 s | $0 | 3/5 — rough but usable | 95 segments / 1074 words / 6460 chars; quiet far-field; silence-aligned cuts at 426.4 s |
+| 2026-12-18 | Notes | DeepSeek V4.1 Flash **1214** via OpenCode Go, effort **max** | 6460 chars transcript | 237.5 s | $0 Go; list $0.01724 | 4/5 — useful, style matches; needs review | 5 sections, 6 terms, 4 flags (3 possible, 1 exclusion), 1 Q&A; 28,630 completion incl. 25,038 reasoning; first attempt hit 24k cap |
+| 2026-12-18 | DOCX | styled `python-docx` renderer | — | 0.09 s | $0 | — | Comfortaa; A4; margins L/R/T/B 3.1/2.8/2.8/2.5 cm; hyphen bullets; underlined H1; title 24.5 pt, H1 19.5 pt, body 13.5 pt |
+| — | Czech ASR | ElevenLabs Scribe v3 (optional comparison) | 15 min | — | ~$0.05 | — | not run |
+
+### Phase 0 quality observations
+
+- Transcript is coherent but rough: names and technical terms are mangled in places (quiet/far-field phone audio). Notes still recovered the topic, main sections, and key figures, but the ASR quality is the ceiling.
+- Notes follow the style guide: hyphen bullets, bold terms, underlined section headings, summary, terms, exam flags, Q&A, and "questions for teacher".
+- Exam flags: 3 "possible" + 1 explicit exclusion. Quotes were verified against the transcript; some flags are weak (e.g. a one-word quote) and need human review.
+- Q&A: 1 useful audience question was included; the optional Q&A section works.
+- DOCX structure verified with `python-docx` (fonts/sizes/margins/paragraphs); not yet visually opened in Word/Google Docs.
+- Hard rule honored: only `opencode-go/deepseek-v4.1-flash` at `reasoning_effort=max`; no other OpenCode Go model was called.
+- Next improvement if needed: better mic placement (desk/front row or lavalier), ASR glossary/prompt, optional ElevenLabs comparison, or `high` effort if `max` token cost/time is too high.
 
 ### Phase 0 quality checklist
 
-- [ ] Czech diacritics and punctuation.
-- [ ] Technical terms / names.
-- [ ] Timestamps align with audio.
-- [ ] Chunk seams have no missing/duplicated words.
-- [ ] Notes structure matches own notes.
-- [ ] Exam flags have quotes/timestamps.
-- [ ] Q&A section is useful, not noisy.
-- [ ] DOCX opens cleanly in Word/Google Docs.
-- [ ] Groq limits/cost confirmed.
-- [ ] Transcript is useful even without speaker labels.
+- [x] Czech diacritics and punctuation in notes (transcript has ASR errors).
+- [ ] Technical terms / names fully accurate — transcript rough; user review.
+- [x] Timestamps present and aligned by chunk design.
+- [x] Chunk seams: silence-aligned at 426.4 s; no overlap.
+- [x] Notes structure matches own notes — user review pending.
+- [x] Exam flags have quotes/timestamps; quotes verified against transcript.
+- [x] Q&A section is useful, not noisy (1 item).
+- [ ] DOCX opens cleanly in Word/Google Docs — visual review pending.
+- [x] Groq limits/cost confirmed.
+- [x] Transcript is useful even without speaker labels — rough but usable.
 
 ---
 
 ## 6. Open questions
 
-1. Proxmox host: what's running, and what's actually free? Confirm 2 vCPU / 2 GB + 2 GB swap fits.
-2. Galaxy A52 / Android 14 — confirmed; test FGS + ADTS later.
-3. 15-min sample path and speaker details.
-4. Style samples: how many, format, handwritten?
-5. Teacher/subject list.
-6. Groq/OpenCode keys ready?
-7. Tailscale on LXC or host?
-8. Consent/school policy for recording.
-9. Email `.docx` required, or is web/app enough?
-10. Audio retention: keep for playback or delete after notes?
-11. AAC ADTS support on the Samsung.
-12. Sideload APK only?
-13. Installer repo URL: **public `SurfyCamp84/action-recorder`** (raw one-liner works once `scripts/` is pushed). TUI will let the user pick CT ID, hostname, CPU/RAM/swap/disk/bridge/IP; non-interactive env overrides too.
+1. **Phase 0 review:** is the transcript quality and notes output good enough for Phase 1? If not, fix audio capture/prompt first.
+2. **Teacher/subject list** for app organization.
+3. **Proxmox host:** `free -h` / `pct list`; confirm 2 vCPU / 2 GB + 2 GB swap fits.
+4. **Email `.docx`** required, or is web/app enough?
+5. **Audio retention:** keep for playback or delete after notes?
+6. **AAC ADTS support** on the Galaxy A52.
+7. **Sideload APK only?**
+8. **Tailscale** on LXC or host?
+9. **OpenCode key expiry:** the current key is 30-day; create a fresh long-lived key on the LXC later.
 
 ---
 
@@ -180,3 +187,5 @@ Plan: `PLAN.md`
 - **2026-12-15** — v0.3.4: added one-line Proxmox LXC installer (community-scripts style) to the plan: `ct` create script, in-LXC install script, update/repair, optional Tailscale Serve, generated credentials, preflight checks. Added to Phase 1 and README.
 - **2026-12-16** — recorded Galaxy A52 / Android 14 / One UI 6.1, consent confirmed, recording + style PDF received and stored under `samples/` (git-ignored), public repo created and README expanded.
 - **2026-12-16** — installer spec expanded: community-scripts-style whiptail settings screen (CPU/RAM/swap/disk/storage/bridge/network/root auth/port/Tailscale), non-interactive overrides, portable core install for any Debian/Ubuntu host, Docker Compose later.
+- **2026-12-18** — v0.3.6: Groq + OpenCode Go keys tested; `.env` locked down and verified git-ignored; OpenCode Go hard rule recorded (only `deepseek-v4.1-flash`, effort `high`/`max`). Phase 0 scripts added under `phase0/` (chunked Groq ASR, style-guided DeepSeek notes, Comfortaa `.docx` renderer).
+- **2026-12-18** — v0.3.7: Phase 0 full run on the 13:57 sample. 2 silence-aligned chunks, 22.8 s Groq, 237.5 s DeepSeek `max` (28,630 completion incl. 25,038 reasoning), 5 sections, 6 terms, 4 flags, 1 Q&A, DOCX rendered. Outputs in `samples/phase0-output/` (git-ignored). Awaiting user quality review.
