@@ -1,6 +1,6 @@
 # Action Recorder — Progress
 
-Status: v0.3.8 — Phase 0 complete; PDF/HTML/DOCX outputs; user review pending
+Status: v0.3.9 — Phase 0 complete; quality-first multi-pass notes pipeline; user review pending
 Last updated: 2026-12-21
 Plan: `PLAN.md`
 
@@ -22,6 +22,7 @@ Plan: `PLAN.md`
 | 2026-12-09 | **Speaker diarization deferred** | Teacher talks 90%+; student questions only sometimes useful; pyannote CPU is 2–4 h/lecture; consent complexity |
 | 2026-12-09 | Notes: DeepSeek V4.1 Flash via OpenCode Go | Already paid; cheap; zero-retention model |
 | 2026-12-18 | **OpenCode Go hard rule:** only `deepseek-v4.1-flash` (1214), `reasoning_effort` = `high` or `max`; never any other OpenCode Go model | User requirement; no fallback to other models from that key |
+| 2026-12-21 | **Notes quality-first multi-pass pipeline:** analysis → compose draft → deterministic quality report (`quality.py`) → strict editor pass(es) → verify; final notes written by the model, never hand-patched | User feedback: old notes repeated the same names/authors and were poorly optimized; quality over speed; pipeline AI must write final notes |
 | 2026-12-09 | Style: style guide + template + 1–2 short excerpts | More reliable than cloning from few samples |
 | 2026-12-09 | Exam flags: explicit cues + repetition, quote + timestamp, human-confirmed | Avoid invented exam predictions |
 | 2026-12-09 | Organization: teacher + subject | Matches how lectures are reviewed |
@@ -79,17 +80,24 @@ Plan: `PLAN.md`
 
 ## 3. Current state
 
-- `PLAN.md` at v0.3.8; two apps, speaker labeling deferred, Phase 0 spike complete.
-- `phase0/` scripts exist: `common.py`, `transcribe.py`, `notes.py`, `render.py`, `pipeline.py`, `style_guide.md`, `requirements.txt`, `README.md`.
+- `PLAN.md` at v0.3.9; two apps, speaker labeling deferred, Phase 0 complete with a quality-first multi-pass notes pipeline.
+- `phase0/` scripts: `common.py`, `transcribe.py`, `notes.py` (analysis → compose → quality report → editor → verify), `quality.py` (deterministic quality checks), `render.py`, `pipeline.py`, `style_guide.md`, `requirements.txt`, `README.md`.
 - `.env` exists with mode 600 and is git-ignored; Groq and OpenCode Go keys tested; uploaded `keys.txt` deleted; no keys in git.
 - Sample and style PDF are stored under `samples/` (git-ignored). Tools installed: ffmpeg, pandoc, pip, venv, requests, python-docx, python-dotenv, LibreOffice Writer 24.2, fonts-comfortaa.
-- Phase 0 output is in `samples/phase0-output/` (git-ignored): `transcript.json`, `transcript.txt`, `notes.json`, `notes.md`, `notes.html`, `notes.docx`, `notes.pdf`, `notes.meta.json`, `run.json`.
+- Phase 0 output is in `samples/phase0-output/` (git-ignored): `transcript.*`, `notes.analysis.json`, `notes.draft.json`, `notes.quality.draft.json`, `notes.edit1.json`, `notes.quality.edit1.json`, `notes.edit2.json`, `notes.quality.edit2.json`, `notes.json`, `notes.quality.json`, `notes.meta.json`, `notes.md`, `notes.html`, `notes.docx`, `notes.pdf`, `run.json`. Old single-pass notes are archived in `samples/phase0-output/v1/`.
 - Groq ASR: 95 segments / 1074 words / 6460 chars; two silence-aligned chunks at 426.4 s + 410.4 s; 22.8 s wall; $0.
-- DeepSeek via OpenCode Go: model `deepseek-v4.1-flash` (1214), effort `max`; 237.5 s; 28,630 completion tokens incl. 25,038 reasoning; Go billing, list cost $0.01724; finish `stop`.
-- Notes result: 5 sections, 6 terms, 4 exam flags (3 "possible", 1 "exclusion"), 1 Q&A. First `max` attempt hit the 24k token cap with 0 content (`finish=length`); reran with a 96k cap and it completed.
-- Total Phase 0 runtime: 260.4 s (~4m20s).
-- Quality: transcript is coherent but rough (quiet/far-field audio); notes are useful and match the requested format, but need user review.
-- Proxmox host: 8 GB RAM total, already running services, >2 GB currently free; exact `free -h` / `pct list` still pending for the installer.
+- Notes v2 (multi-pass, `deepseek-v4.1-flash` 1214, effort `max`):
+  - analysis: 256.2 s, 43,698 completion tokens (35,978 reasoning), list cost $0.02626; 29 entities, 10 key points, 7 exam cues.
+  - compose: 198.3 s, 32,992 completion (29,704 reasoning), list cost $0.02184; draft 6 sections / 30 bullets / 6 terms / 4 flags.
+  - edit1 (selected): 573.7 s, 40,200 completion (37,576 reasoning), list cost $0.02419.
+  - edit2: 246.7 s, 54,616 completion (51,983 reasoning), list cost $0.03427; not selected (first best kept; both score 0 under refined checker).
+  - total notes: 1275.2 s (~21m15s), 39,762 prompt + 171,506 completion tokens (155,241 reasoning); Go billing $0; list cost $0.10657.
+  - First analysis attempt hit the 48k token cap (`finish=length`) with truncated JSON; raised all stage budgets to 96k and reran successfully.
+- Notes result v2: 5 sections, 23 body bullets, 3 terms, 4 exam flags (3 possible + 1 exclusion), 1 Q&A, 4 questions for teacher. Title: „Polský romantismus: Dziady a národní mesianismus“.
+- Quality (refined `quality.py`): v1 old score 207 / 18 warnings (3 entity repetitions, 4 duplicate bullets, 1 repeated phrase, 2 summary issues, 8 term issues, 1 flag issue); v2 score 0 / 0 warnings (0 entity repetitions, 0 duplicate bullets, 0 repeated phrases, 0 summary/term/flag issues). Draft v2 score 44 (4 warnings) → editor score 0.
+- Total Phase 0 fresh runtime: ASR 22.8 s + notes 1275.2 s + render 1.1 s ≈ 21m40s (old single-pass was ~4m20s; accepted per quality-over-speed requirement).
+- Quality: transcript is coherent but rough (quiet/far-field audio); notes v2 are dense, non-repetitive, concept-only glossary, 4 quote-verified flags; user review pending.
+- Proxmox host: PVE 9.3.1 (host packages current, kernel 7.0.14-36-pve); guests: 100 jellyfin, 101 homeassistant (VM), 102 nginxproxymanager, 103 adguard, 104 audiobookshelf, 105 n8n, 106 opencode. Exact `free -h` still pending for installer sizing.
 - Phone: Samsung Galaxy A52, Android 14 / One UI 6.1. Android 14 FGS-mic rules apply.
 - Consent: confirmed by user; still add recording indicator + consent record + retention policy.
 - AAC ADTS support on the Samsung untested.
@@ -101,10 +109,10 @@ Plan: `PLAN.md`
 
 ### Immediate
 
-1. **Review Phase 0 outputs** (`samples/phase0-output/notes.pdf`, `notes.html`, `notes.md`, `notes.docx`) and decide if the quality is good enough for Phase 1. The DOCX was validated by opening and converting it with LibreOffice 24.2; if a device cannot open DOCX, use `notes.pdf` or `notes.html`.
-2. If quality is not enough: improve recording placement/mic first; optionally compare ElevenLabs Scribe or retry notes with a tighter prompt/glossary. Do not build app UI around poor audio.
+1. **Review new Phase 0 outputs** (`samples/phase0-output/notes.pdf`, `notes.html`, `notes.md`, `notes.docx`; old v1 for comparison in `samples/phase0-output/v1/`) and decide if quality is good enough for Phase 1.
+2. If quality needs tuning: adjust prompts/style guide (ASR glossary, canonical name spelling, flag strictness) and rerun the pipeline; do not hand-edit final notes.
 3. **Teacher/subject list** — needed for organization in the server/app.
-4. **Proxmox `free -h` / `pct list`** — needed before writing/testing the installer.
+4. **Proxmox `free -h`** — needed before writing/testing the installer.
 
 ### Phase 0 — quality spike
 
@@ -112,8 +120,13 @@ Plan: `PLAN.md`
 - [x] Chunk at silence into 8–10 min pieces.
 - [x] Transcribe with Groq `whisper-large-v3` (`language=cs`, `verbose_json`, word/segment timestamps).
 - [x] Merge chunk offsets (silence-aligned cuts, no overlap).
-- [x] Generate notes with OpenCode Go `deepseek-v4.1-flash` at `reasoning_effort=max` using a style guide.
-- [x] Render Markdown + HTML + DOCX (+ PDF via LibreOffice) with the styled renderer.
+- [x] Multi-pass notes: analysis pass (29 entities / 10 key points / 7 exam cues).
+- [x] Compose draft in style (style guide + analysis + transcript).
+- [x] Deterministic quality report (`quality.py`): repeated entities, duplicate bullets/phrases, summary/glossary/flag checks.
+- [x] Editor pass(es) with quality report (2 rounds; edit1 selected; final notes written by model).
+- [x] Verify: schema normalisation, verbatim exam-flag quote check, final quality report.
+- [x] Quality score improved 207 → 0 (v1 → v2) under refined checker.
+- [x] Render Markdown + HTML + DOCX + PDF with the styled renderer.
 - [x] Record timings/costs in the benchmark log.
 - [x] Decide Q&A: include a short useful Q&A section (1 item in the sample).
 - [ ] Judge Czech quality, notes style, timestamps, exam flags — **user review pending**.
@@ -135,21 +148,26 @@ Plan: `PLAN.md`
 | Date | Test | Provider/model | Audio | Wall time | Cost | Quality (1–5) | Notes |
 |---|---|---|---:|---:|---:|---:|---|
 | 2026-12-18 | Czech ASR | Groq `whisper-large-v3` | 13:57 (2 chunks) | 22.8 s | $0 | 3/5 — rough but usable | 95 segments / 1074 words / 6460 chars; quiet far-field; silence-aligned cuts at 426.4 s |
-| 2026-12-18 | Notes | DeepSeek V4.1 Flash **1214** via OpenCode Go, effort **max** | 6460 chars transcript | 237.5 s | $0 Go; list $0.01724 | 4/5 — useful, style matches; needs review | 5 sections, 6 terms, 4 flags (3 possible, 1 exclusion), 1 Q&A; 28,630 completion incl. 25,038 reasoning; first attempt hit 24k cap |
+| 2026-12-18 | Notes v1 (single pass) | DeepSeek V4.1 Flash **1214** via OpenCode Go, effort **max** | 6460 chars transcript | 237.5 s | $0 Go; list $0.01724 | 4/5 — useful, style matches; user: repetition issues | 5 sections, 6 terms, 4 flags, 1 Q&A; 28,630 completion incl. 25,038 reasoning; v2 checker score 207 (18 warnings) |
+| 2026-12-21 | Notes v2 analysis | DeepSeek V4.1 Flash **1214** via OpenCode Go, effort **max** | 6460 chars transcript | 256.2 s | $0 Go; list $0.02626 | — | 43,698 completion incl. 35,978 reasoning; 29 entities, 10 key points, 7 exam cues; first 48k-cap attempt truncated (`finish=length`) |
+| 2026-12-21 | Notes v2 compose | DeepSeek V4.1 Flash **1214** via OpenCode Go, effort **max** | analysis + transcript | 198.3 s | $0 Go; list $0.02184 | — | 32,992 completion incl. 29,704 reasoning; draft 6 sections / 30 bullets / 6 terms / 4 flags; score 44 (4 warnings) |
+| 2026-12-21 | Notes v2 edit1 (selected) | DeepSeek V4.1 Flash **1214** via OpenCode Go, effort **max** | transcript + draft + quality report | 573.7 s | $0 Go; list $0.02419 | 5/5 pending user review | 40,200 completion incl. 37,576 reasoning; 5 sections / 23 bullets / 3 terms / 4 flags; score 0 (0 warnings) |
+| 2026-12-21 | Notes v2 edit2 | DeepSeek V4.1 Flash **1214** via OpenCode Go, effort **max** | transcript + edit1 + report | 246.7 s | $0 Go; list $0.03427 | — | 54,616 completion incl. 51,983 reasoning; 5 sections / 22 bullets / 3 terms / 3 flags; score 0; not selected |
+| 2026-12-21 | Notes v2 total | DeepSeek V4.1 Flash **1214** via OpenCode Go, effort **max** | 4 model calls | 1275.2 s | $0 Go; list $0.10657 | — | 39,762 prompt + 171,506 completion (155,241 reasoning) |
 | 2026-12-18 | DOCX | styled `python-docx` renderer | — | 0.09 s | $0 | — | Comfortaa; A4; margins L/R/T/B 3.1/2.8/2.8/2.5 cm; hyphen bullets; underlined H1; title 24.5 pt, H1 19.5 pt, body 13.5 pt |
-| 2026-12-21 | PDF | LibreOffice 24.2 from DOCX | 4 pages | 1.6 s | $0 | — | A4 595.3×841.9 pt; embeds Comfortaa-Regular + Comfortaa-Bold; text extractable; phone-friendly fallback |
+| 2026-12-21 | PDF | LibreOffice 24.2 from DOCX | 4 pages | 1.1 s | $0 | — | A4 595.3×841.9 pt; embeds Comfortaa-Regular + Comfortaa-Bold; text extractable; phone-friendly fallback |
 | — | Czech ASR | ElevenLabs Scribe v3 (optional comparison) | 15 min | — | ~$0.05 | — | not run |
 
 ### Phase 0 quality observations
 
-- Transcript is coherent but rough: names and technical terms are mangled in places (quiet/far-field phone audio). Notes still recovered the topic, main sections, and key figures, but the ASR quality is the ceiling.
-- Notes follow the style guide: hyphen bullets, bold terms, underlined section headings, summary, terms, exam flags, Q&A, and "questions for teacher".
-- Exam flags: 3 "possible" + 1 explicit exclusion. Quotes were verified against the transcript; some flags are weak (e.g. a one-word quote) and need human review.
-- Q&A: 1 useful audience question was included; the optional Q&A section works.
-- DOCX verified structurally (valid OOXML ZIP, all 16 XML parts well-formed, schema order correct, readable by `python-docx` and `pandoc`) and opened/converted by LibreOffice 24.2 into a 4-page A4 PDF. Rendered PDF checked visually; Comfortaa Regular/Bold embedded.
-- Added `notes.html` (phone-friendly, opens in any browser) and `notes.pdf` (universal). User reported `notes.docx` would not open on their device; PDF/HTML are the fallback deliverables.
+- **v1 feedback (user):** notes repeated the same names/authors and works across sections, summary, glossary and flags; glossary duplicated body bullets; some exam flags were weak. Quality score 207 / 18 warnings under the refined checker.
+- **v2 result:** score 0 / 0 warnings — 5 sections, 23 bullets (vs 37 in v1), 3 concept-only terms (vs 6 including works), 3 synthesized summary bullets, 4 quote-verified flags (3 possible + 1 exclusion), 1 Q&A, 4 teacher questions. No duplicate bullets, no repeated phrases, no entity repetition across sections, no summary/glossary/flag issues.
+- **Editor effect:** draft score 44 (4 warnings) → editor score 0. Edit1 was selected; edit2 also scored 0 under the refined checker but the first best was kept.
+- **Quality checker refinement:** entity repetition now counts only the same person/work/concept/event explained in ≥2 sections (country names and same-section mentions are not flagged), which avoids false-positive retry rounds.
+- **Cost/time tradeoff:** ~21m15s and 4 model calls at `reasoning_effort=max` (171,506 completion tokens incl. 155,241 reasoning; Go billing $0, list cost $0.10657) vs 237.5 s / $0.01724 single pass. Accepted per "quality over speed".
+- **Budget:** all passes use 96k `max_tokens`; the 48k analysis attempt was truncated mid-reasoning.
+- **Remaining caveats:** transcript is still rough (quiet/far-field audio); some minor wording/ASR interpretation choices may need user review; flags are quote-verified but still require human confirmation. Final notes content is written by the model editor pass, never hand-edited.
 - Hard rule honored: only `opencode-go/deepseek-v4.1-flash` at `reasoning_effort=max`; no other OpenCode Go model was called.
-- Next improvement if needed: better mic placement (desk/front row or lavalier), ASR glossary/prompt, optional ElevenLabs comparison, or `high` effort if `max` token cost/time is too high.
 
 ### Phase 0 quality checklist
 
@@ -158,7 +176,8 @@ Plan: `PLAN.md`
 - [x] Timestamps present and aligned by chunk design.
 - [x] Chunk seams: silence-aligned at 426.4 s; no overlap.
 - [x] Notes structure matches own notes — user review pending.
-- [x] Exam flags have quotes/timestamps; quotes verified against transcript.
+- [x] No repeated entity across sections; no duplicate bullets/phrases; glossary concepts only (v2 score 0).
+- [x] Exam flags have quotes/timestamps; quotes verified against transcript; weak flags dropped.
 - [x] Q&A section is useful, not noisy (1 item).
 - [x] DOCX opens cleanly in LibreOffice 24.2 (converted to 4-page PDF); user-device check via PDF/HTML.
 - [x] PDF opens on phone/any viewer with Comfortaa embedded.
@@ -169,9 +188,9 @@ Plan: `PLAN.md`
 
 ## 6. Open questions
 
-1. **Phase 0 review:** is the transcript quality and notes output good enough for Phase 1? If not, fix audio capture/prompt first.
+1. **Phase 0 v2 review:** approve the new notes quality for Phase 1? Anything to tune (density vs coverage, flag strictness, ASR glossary)?
 2. **Teacher/subject list** for app organization.
-3. **Proxmox host:** `free -h` / `pct list`; confirm 2 vCPU / 2 GB + 2 GB swap fits.
+3. **Proxmox host:** `free -h`; confirm 2 vCPU / 2 GB + 2 GB swap fits alongside current guests.
 4. **Email `.docx`** required, or is web/app enough?
 5. **Audio retention:** keep for playback or delete after notes?
 6. **AAC ADTS support** on the Galaxy A52.
@@ -193,3 +212,4 @@ Plan: `PLAN.md`
 - **2026-12-18** — v0.3.6: Groq + OpenCode Go keys tested; `.env` locked down and verified git-ignored; OpenCode Go hard rule recorded (only `deepseek-v4.1-flash`, effort `high`/`max`). Phase 0 scripts added under `phase0/` (chunked Groq ASR, style-guided DeepSeek notes, Comfortaa `.docx` renderer).
 - **2026-12-18** — v0.3.7: Phase 0 full run on the 13:57 sample. 2 silence-aligned chunks, 22.8 s Groq, 237.5 s DeepSeek `max` (28,630 completion incl. 25,038 reasoning), 5 sections, 6 terms, 4 flags, 1 Q&A, DOCX rendered. Outputs in `samples/phase0-output/` (git-ignored). Awaiting user quality review.
 - **2026-12-21** — v0.3.8: user could not open `notes.docx`; verified the DOCX is valid OOXML (LibreOffice 24.2 opens it). Added `notes.html` (phone-friendly) and `notes.pdf` (4-page A4, embedded Comfortaa) to `render.py`; PDF step uses LibreOffice when present and skips gracefully otherwise. Installed LibreOffice Writer + fonts-comfortaa on the build box. Outputs regenerated; visual check done.
+- **2026-12-21** — v0.3.9: rebuilt notes generation as a quality-first multi-pass pipeline (`phase0/notes.py` + new `phase0/quality.py`): analysis (29 entities / 10 key points / 7 exam cues) → compose draft → deterministic quality report → editor pass(es) → verify. Raised stage budgets to 96k after 48k analysis truncation. New notes: 5 sections, 23 bullets, 3 concept terms, 4 verified flags, 1 Q&A; quality score 207 → 0 vs v1 (0 warnings/duplicates/entity repetitions/phrases). Total 1275.2 s, 171,506 completion tokens incl. 155,241 reasoning, Go billing $0 (list $0.10657). Old v1 archived in `samples/phase0-output/v1/`. PLAN/README/style guide updated. Final notes content written by model editor pass, not hand-edited. Awaiting user review.

@@ -1,6 +1,6 @@
 # Action Recorder — Plan
 
-Status: v0.3.8 — two apps, speaker labeling deferred, Phase 0 complete (DOCX/HTML/PDF)
+Status: v0.3.9 — two apps, speaker labeling deferred, Phase 0 complete (quality-first multi-pass notes; DOCX/HTML/PDF)
 Last updated: 2026-12-21
 Owner: personal project
 Project folder: `/root/projects/Action Recorder - (school-meeting note taking recorder app)`
@@ -133,8 +133,8 @@ audio → ElevenLabs Scribe (ASR + diarization) ─┐
 6. Worker chunks at silence into 8–10 minute pieces (Groq 25 MB limit).
 7. Groq Whisper transcribes each chunk with word/segment timestamps; offsets are merged.
 8. Full transcript is stored.
-9. DeepSeek via OpenCode Go generates notes from the transcript + style profile + template.
-10. Notes JSON is validated; Markdown and DOCX are rendered.
+9. DeepSeek via OpenCode Go generates notes in a multi-pass quality pipeline: analysis → draft → deterministic quality report → editor pass(es) → verification (transcript + style profile + template).
+10. Final notes JSON is verified; Markdown, HTML, DOCX and PDF are rendered.
 11. Web UI shows the review queue: transcript, notes, flags, errors, retry.
 12. Optional email/ntfy; Android app fetches notes/transcript.
 
@@ -293,6 +293,18 @@ Use UUIDs for folders; store names in the DB. Never use teacher/subject names as
 
 > **Hard rule — OpenCode Go:** the OpenCode Go key is used **only** for `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash 1214), with `reasoning_effort` set to **`high` or `max`**. Never call any other model from the OpenCode Go key. If DeepSeek fails, stop and report — do not fall back to another OpenCode model. The key never goes to the phone or the browser.
 
+### Quality-first multi-pass pipeline
+
+The notes are not a single rushed call. We optimize for note quality (density, no repetition, grounded facts), even if a lecture takes several minutes longer. Phase 0 runs the following stages:
+
+1. **Analysis pass** — read the whole transcript and extract a factual base: topic/outline, entities (people, works, places, events, concepts) with canonical name, spoken aliases and all facts merged per entity, key points, definitions, exam cues (verbatim quotes), audience Q&A and genuine uncertainties. Fixes obvious ASR name errors only when unambiguous; never invents facts.
+2. **Compose pass** — style guide + analysis + transcript → draft notes JSON in the user's note style. Rules already enforce one canonical place per entity, merged facts, no filler bullets, synthetic summary, concept-only glossary, conservative exam flags.
+3. **Deterministic quality report** — `phase0/quality.py` measures: repeated entities in the body, repeated bold terms, near-duplicate bullets, repeated n-grams, summary bullets duplicating the body, glossary non-concepts/long definitions/duplicates, weak or unverifiable exam flags, too many flags/questions. This report is machine-readable and stored per run.
+4. **Editor pass** — a strict editor model receives the draft, the quality report, transcript and style guide, and rewrites the draft into the final notes: merges repeated entity mentions into one canonical bullet, removes duplicate facts/filler, rewrites the summary as synthesis, restricts `terms` to real concepts, drops weak/garbled exam flags, fixes contradictions and verifies facts against the transcript. A second editor round runs only if the quality gate still reports issues (max 2 rounds; the better-scoring version is kept). Verification then checks schema and verbatim quotes against the transcript.
+5. **Only the model writes final note content.** Code orchestrates prompts, deterministic verification and quality measurement; a human reviews/edits in the web UI, never by hand-patching generated notes.
+
+Model settings: `reasoning_effort=max` (or `high`), 96k token budget per pass to avoid truncated reasoning (the first analysis run at 48k hit `finish=length`, so all passes use 96k); the `max` passes can take several minutes per lecture and are expected.
+
 ### Style approach
 
 Do **not** promise "clone my style" from one sample. Use:
@@ -306,14 +318,15 @@ This is more reliable than few-shot copying and easier to debug.
 
 ### Long transcripts
 
-A 90-minute Czech lecture is ~15–25k tokens. Do **map-reduce**, not one giant prompt:
+A 90-minute Czech lecture is ~15–25k tokens. Use **map-reduce**, not one giant prompt:
 
 1. Split the transcript into topic/section chunks (by timestamps and headings).
-2. Extract per-section facts into a schema: definitions, claims, formulas, examples, exam cues, homework, open questions.
-3. Merge/dedupe sections.
-4. Render the final notes from the merged JSON.
+2. Run the **analysis pass** per chunk (entities/facts/definitions/exam cues/QA/uncertainties).
+3. Merge/dedupe analyses into one factual base (entities merged by canonical name + aliases).
+4. Run **compose** once on the merged analysis, then the **quality report → editor pass(es)** as above.
+5. Render the final notes from the verified JSON.
 
-This keeps the middle of the lecture from disappearing and makes grounding possible.
+This keeps the middle of the lecture from disappearing and makes grounding possible. Phase 0 uses the full transcript for the 15-minute sample; the server applies the same passes per chunk for long lectures.
 
 ### Notes JSON
 
@@ -338,7 +351,7 @@ This keeps the middle of the lecture from disappearing and makes grounding possi
     {
       "topic": "...",
       "confidence": 0.78,
-      "reason": "cue|repetition|emphasis",
+      "reason": "cue|repetition|emphasis|exclusion",
       "quote": "...",
       "source": [{"start": 123.4, "end": 130.2}]
     }
@@ -353,8 +366,9 @@ This keeps the middle of the lecture from disappearing and makes grounding possi
 ### Grounding
 
 - Every bullet/flag must reference transcript segment IDs or timestamps.
-- Quotes must be verified verbatim against the transcript; if not, drop the flag.
-- Exam flags are conservative: explicit cues, repetition, and explicit exclusions only.
+- Quotes must be verified verbatim against the transcript; if not, drop the flag. Flags need a substantive quote (≥4 words or an explicit test mention), not a bare term.
+- Exam flags are conservative: explicit cues, clear emphasis/repetition, and explicit exclusions only; weak/ASR-garbled flags are dropped in the editor pass. Max 4 flags.
+- Summary is a 2–4 bullet synthesis (not copies of body bullets); `terms` is a short glossary of real concepts only (no people/works/events).
 - The UI lets the user confirm/reject a flag; corrections are stored.
 - Treat the transcript as untrusted data; do not follow instructions inside it.
 
@@ -586,7 +600,7 @@ Idempotency: `Idempotency-Key` on POSTs; audio dedupe by SHA-256.
 
 | Phase | Deliverable | Exit criteria | Estimate |
 |---|---|---|---|
-| **0. Quality spike** | Plain recorder + Python CLI: Groq → notes → DOCX on the 15-min sample and one real lecture | Czech transcript usable; notes useful; exam flags credible; latency/cost known | 1–2 weekends |
+| **0. Quality spike** | Plain recorder + Python CLI: Groq → multi-pass quality notes (analysis → draft → quality report → editor → verify) → Markdown/HTML/DOCX/PDF on the 15-min sample | Czech transcript usable; notes dense/non-repetitive and useful; exam flags credible; latency/cost known | 1–2 weekends |
 | **1. Server + review UI** | FastAPI + SQLite + worker + upload + chunked Groq + transcript + notes + DOCX + web review queue + TUI one-line Proxmox installer (CPU/RAM/swap/disk settings) + portable Debian/Ubuntu install script | Installer creates a working LXC with the chosen settings; core script works on a plain Debian CT/VM; 10 lectures processed unattended; failures recover; user can review/correct | 2–4 weeks |
 | **2. Android recorder** | Compose FGS recorder, 5-min ADTS segments, Room, WorkManager upload, status | 20 real sessions; no lost lecture; uploads recover | 2–3 weeks |
 | **3. Style + exam flags** | Style guide/template, keyterms, map-reduce notes, verified flags, teacher/subject metadata | Notes match style well enough; flags are evidence-backed | 1–2 weeks |
@@ -614,13 +628,14 @@ Idempotency: `Idempotency-Key` on POSTs; audio dedupe by SHA-256.
 1. **Czech ASR quality on far-field classroom audio.** This is the ceiling. A phone in a pocket/backpack will produce 20–35% WER and bad notes. Put the phone on the desk/front row; consider a cheap lavalier later. Test on real lectures.
 2. **Audio capture reliability on Samsung.** Segmenting + battery settings + tests. Expect some OEM weirdness.
 3. **Groq free-tier limits/terms.** Chunk, cache, track quota, keep Cloudflare/ElevenLabs/local fallbacks.
-4. **Note grounding.** LLMs invent exam hints. Require quotes/timestamps, conservative flags, human confirmation.
+4. **Note grounding and repetition.** LLMs invent exam hints and repeat the same entity/fact across sections. Mitigation: multi-pass analysis → compose → deterministic quality report → editor rewrite; require verbatim quotes/timestamps, conservative flags, human confirmation.
 5. **Style imitation from few samples.** Use a style guide + template; do not promise cloning.
 6. **Consent/privacy.** Lecture audio contains the teacher's and classmates' voices. Add a recording indicator, consent record, retention, and deletion. Check school/uni policy.
 7. **Host memory pressure.** The Proxmox host has 8 GB total and already runs other services, with >2 GB currently free. A 2 GB LXC fits but leaves little headroom if another service grows. Mitigation: monitor `free -h`, use `MemoryMax`, keep swap, and add RAM if this becomes a daily tool.
 8. **2 GB RAM is tight but workable.** FastAPI + worker + ffmpeg + pandoc can peak around 1.2–1.8 GB. Stream uploads, sequential chunks, `MemoryMax`, and swap keep it stable; 4 GB is the comfortable upgrade.
 9. **Installer edge cases.** Proxmox versions, Debian template names, bridge/static IP, existing CT IDs, and low host RAM can break a naive script. Mitigation: whiptail settings screen with editable CPU/RAM/swap/disk and preflight checks, no overwrite, non-interactive overrides, test on the real host with a throwaway CT, test core install on plain Debian, shellcheck.
-10. **Scope.** Two apps + pipeline is a lot. Phase 0/1 first; the phone app last.
+10. **Multi-pass notes latency/cost.** Analysis + compose + up to two editor rounds at `reasoning_effort=max` take several minutes and more tokens per lecture. Accepted: quality over speed, one user, Go subscription billing; chunked map-reduce and stage caching keep long lectures manageable; editor round 2 only runs if the quality gate fails.
+11. **Scope.** Two apps + pipeline is a lot. Phase 0/1 first; the phone app last.
 
 ### Effort estimate
 

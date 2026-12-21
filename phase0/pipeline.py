@@ -24,6 +24,7 @@ def main() -> None:
     ap.add_argument("--style", type=Path, default=Path(__file__).parent / "style_guide.md")
     ap.add_argument("--effort", choices=sorted(ALLOWED_EFFORTS), default=None)
     ap.add_argument("--max-tokens", type=int, default=96000)
+    ap.add_argument("--edit-rounds", type=int, default=2)
     ap.add_argument("--asr-prompt", default=DEFAULT_PROMPT)
     ap.add_argument("--force", action="store_true")
     args = ap.parse_args()
@@ -52,6 +53,7 @@ def main() -> None:
         title=args.title,
         effort=args.effort,
         max_tokens=args.max_tokens,
+        edit_rounds=args.edit_rounds,
         force=args.force,
     )
     t_notes = time.perf_counter() - t1
@@ -83,6 +85,17 @@ def main() -> None:
         "total_elapsed": round(transcribe_elapsed + notes_elapsed + t_render, 2),
         "usage": meta.get("usage"),
         "finish_reason": meta.get("finish_reason"),
+        "notes_pipeline": meta.get("pipeline"),
+        "notes_stages": [
+            {
+                "stage": st.get("stage"),
+                "elapsed": st.get("elapsed"),
+                "finish_reason": st.get("finish_reason"),
+                "usage": st.get("usage"),
+            }
+            for st in (meta.get("stages") or [])
+        ],
+        "notes_quality": meta.get("quality"),
         "sections": len(notes.get("sections") or []),
         "terms": len(notes.get("terms") or []),
         "exam_flags": len(notes.get("exam_flags") or []),
