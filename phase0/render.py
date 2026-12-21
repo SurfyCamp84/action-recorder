@@ -1,5 +1,16 @@
 #!/usr/bin/env python3
-"""Phase 0: render notes JSON to Markdown, HTML and a Comfortaa-styled DOCX."""
+"""Render pure lecture notes (theme or year document) to Markdown, HTML, DOCX and PDF.
+
+Document shape (year doc):
+{
+  "year": 2026, "subject": "Čeština",
+  "themes": [
+    {"theme": "Romantismus", "lectures": [...], "sections": [...],
+     "summary": ["..."], "exam": {"will": [...], "wont": [...]}}
+  ]
+}
+A single theme doc ({"theme": "...", "sections": [...], ...}) is also accepted.
+"""
 
 from __future__ import annotations
 
@@ -15,7 +26,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
 
-from common import ROOT, die, fmt_ts, read_json
+from common import ROOT, fmt_ts, read_json
 
 FONT = "Comfortaa"
 BODY_PT = 13.5
@@ -24,16 +35,7 @@ H1_PT = 19.5
 H2_PT = 14.0
 
 
-def _first_ts(source) -> str:
-    if isinstance(source, list) and source:
-        s = source[0]
-        if isinstance(s, dict):
-            return fmt_ts(float(s.get("start", 0.0)))
-    return ""
-
-
 def _clean_inline(text) -> str:
-    """Avoid broken/nested **bold** markers in model output."""
     s = str(text or "").strip()
     if s.count("**") > 2 or s.count("**") % 2:
         s = s.replace("**", "")
@@ -45,70 +47,92 @@ def _wrap_bold(text) -> str:
     return s if "**" in s else f"**{s}**"
 
 
-def _split_flags(notes: dict) -> tuple[list[dict], list[dict]]:
-    flags = [f for f in (notes.get("exam_flags") or []) if isinstance(f, dict)]
-    possible = [f for f in flags if f.get("reason") != "exclusion"]
-    excluded = [f for f in flags if f.get("reason") == "exclusion"]
-    return possible, excluded
-
-
-def build_markdown(notes: dict) -> str:
-    lines: list[str] = [f"# {_clean_inline(notes.get('title', 'Poznámky'))}", ""]
-    if notes.get("summary"):
-        lines += ["## Shrnutí", ""]
-        lines += [f"- {_clean_inline(x)}" for x in notes["summary"]]
-        lines.append("")
-    for sec in notes.get("sections") or []:
-        lines += [f"## {_clean_inline(sec.get('heading', ''))}", ""]
-        for b in sec.get("bullets") or []:
-            lines.append(f"- {_clean_inline(b.get('text', ''))}")
-            for sub in b.get("subbullets") or []:
-                lines.append(f"  - {_clean_inline(sub)}")
-        lines.append("")
-    if notes.get("terms"):
-        lines += ["## Pojmy", ""]
-        for t in notes["terms"]:
-            lines.append(f"- {_wrap_bold(t.get('term', ''))} – {_clean_inline(t.get('definition', ''))}")
-        lines.append("")
-    possible, excluded = _split_flags(notes)
-    if possible:
-        lines += ["## Možné u testu", ""]
-        for f in possible:
-            ts = _first_ts(f.get("source"))
-            meta = f"{f.get('reason', '')}, {int(round(float(f.get('confidence', 0)) * 100))} %"
-            suffix = f" ({ts}; {meta})" if ts else f" ({meta})"
-            lines.append(f"- {_wrap_bold(f.get('topic', ''))} – „{f.get('quote', '')}“{suffix}")
-        lines.append("")
-    if excluded:
-        lines += ["## Co u testu nebude", ""]
-        for f in excluded:
-            ts = _first_ts(f.get("source"))
-            suffix = f" ({ts})" if ts else ""
-            lines.append(f"- {_wrap_bold(f.get('topic', ''))} – „{f.get('quote', '')}“{suffix}")
-        lines.append("")
-    if notes.get("qa"):
-        lines += ["## Otázky a vyjasnění", ""]
-        for q in notes["qa"]:
-            ts = _first_ts(q.get("source"))
-            suffix = f" ({ts})" if ts else ""
-            lines.append(
-                f"- {_clean_inline(q.get('question', ''))} – {_clean_inline(q.get('answer_summary', ''))}{suffix}"
-            )
-        lines.append("")
-    if notes.get("questions_for_teacher"):
-        lines += ["## Na co se zeptat", ""]
-        lines += [f"- {_clean_inline(q)}" for q in notes["questions_for_teacher"]]
-        lines.append("")
-    return "\n".join(lines).rstrip() + "\n"
-
-
 def _html_inline(text) -> str:
     s = html.escape(_clean_inline(text), quote=False)
     parts = s.split("**")
+    return "".join(f"<strong>{p}</strong>" if i % 2 == 1 and p else p for i, p in enumerate(parts))
+
+
+def _exam_line(item: dict) -> str:
+    topic = _wrap_bold(item.get("topic", ""))
+    detail = _clean_inline(item.get("detail", ""))
+    return f"{topic} – {detail}" if detail else topic
+
+
+def _doc_structure(doc: dict) -> tuple[str, list[dict], bool]:
+    if isinstance(doc.get("themes"), list):
+        subject = _clean_inline(doc.get("subject", ""))
+        year = doc.get("year", "")
+        title = f"{subject} {year}".strip() if subject and subject.lower() not in {"neuvedeno"} else f"Výpisky {year}".strip()
+        themes = [t for t in doc["themes"] if isinstance(t, dict)]
+        return title, themes, True
+    title = _clean_inline(doc.get("theme") or doc.get("title") or "Výpisky")
+    return title, [doc], False
+
+
+def _theme_sections(theme: dict) -> list[dict]:
     out = []
-    for i, part in enumerate(parts):
-        out.append(f"<strong>{part}</strong>" if i % 2 == 1 and part else part)
-    return "".join(out)
+    for sec in theme.get("sections") or []:
+        if not isinstance(sec, dict):
+            continue
+        heading = _clean_inline(sec.get("heading", ""))
+        bullets = []
+        for b in sec.get("bullets") or []:
+            if isinstance(b, dict) and _clean_inline(b.get("text", "")):
+                bullets.append(
+                    {
+                        "text": _clean_inline(b.get("text", "")),
+                        "subbullets": [_clean_inline(s) for s in (b.get("subbullets") or []) if _clean_inline(s)],
+                    }
+                )
+        if heading and bullets:
+            out.append({"heading": heading, "bullets": bullets})
+    return out
+
+
+def _exam_groups(theme: dict) -> tuple[list[dict], list[dict]]:
+    exam = theme.get("exam") if isinstance(theme.get("exam"), dict) else {}
+    will = [x for x in (exam.get("will") or []) if isinstance(x, dict) and _clean_inline(x.get("topic", ""))]
+    wont = [x for x in (exam.get("wont") or []) if isinstance(x, dict) and _clean_inline(x.get("topic", ""))]
+    return will, wont
+
+
+# ---------------------------------------------------------------------------
+# Markdown / HTML
+# ---------------------------------------------------------------------------
+
+def build_markdown(doc: dict) -> str:
+    title, themes, multi = _doc_structure(doc)
+    lines = [f"# {title}", ""]
+    for theme in themes:
+        if multi:
+            lines += [f"## {_clean_inline(theme.get('theme', ''))}", ""]
+            h = "###"
+        else:
+            h = "##"
+        for sec in _theme_sections(theme):
+            lines += [f"{h} {sec['heading']}", ""]
+            for b in sec["bullets"]:
+                lines.append(f"- {b['text']}")
+                for sub in b["subbullets"]:
+                    lines.append(f"  - {sub}")
+            lines.append("")
+        summary = [_clean_inline(x) for x in (theme.get("summary") or []) if _clean_inline(x)]
+        if summary:
+            lines += [f"{h} Shrnutí", ""]
+            lines += [f"- {x}" for x in summary]
+            lines.append("")
+        will, wont = _exam_groups(theme)
+        if will or wont:
+            lines += [f"{h} K testu", ""]
+            if will:
+                lines.append("- **bude u testu**")
+                lines += [f"  - {_exam_line(it)}" for it in will]
+            if wont:
+                lines.append("- **nebude u testu**")
+                lines += [f"  - {_exam_line(it)}" for it in wont]
+            lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
 
 
 HTML_STYLE = """
@@ -119,29 +143,21 @@ body {
   font-family: "Comfortaa", "Segoe UI", system-ui, -apple-system, sans-serif;
   font-size: 17px; line-height: 1.55;
 }
-.page {
-  max-width: 820px; margin: 0 auto; background: #fff; padding: 48px 56px 56px;
-  box-shadow: 0 2px 14px rgba(0,0,0,.10);
-}
-h1 { font-size: 2.1rem; font-weight: 400; text-align: center; margin: 0 0 .4rem; line-height: 1.25; }
-.meta { text-align: center; color: var(--muted); font-size: .9rem; margin: 0 0 2.2rem; }
-h2 {
-  font-size: 1.4rem; font-weight: 700; text-decoration: underline; text-underline-offset: 4px;
-  margin: 2.1rem 0 .8rem; line-height: 1.3;
-}
+.page { max-width: 820px; margin: 0 auto; background: #fff; padding: 48px 56px 56px; box-shadow: 0 2px 14px rgba(0,0,0,.10); }
+h1 { font-size: 2.1rem; font-weight: 400; text-align: center; margin: 0 0 1.6rem; line-height: 1.25; }
+h2 { font-size: 1.55rem; font-weight: 700; text-decoration: underline; text-underline-offset: 4px; margin: 2.2rem 0 .8rem; line-height: 1.3; }
+h3 { font-size: 1.25rem; font-weight: 700; margin: 1.8rem 0 .6rem; line-height: 1.3; }
 ul { list-style: none; margin: 0; padding: 0 0 0 1.35rem; }
 li { position: relative; padding-left: 1.05rem; margin: .3rem 0; }
 li::before { content: "-"; position: absolute; left: 0; }
-li ul { padding-left: 1.1rem; margin: .2rem 0 .2rem; }
+li ul { padding-left: 1.1rem; margin: .2rem 0; }
 strong { font-weight: 700; }
-.quote { color: var(--ink); }
-.small { color: var(--muted); font-size: .85rem; }
-footer { margin-top: 2.5rem; padding-top: .9rem; border-top: 1px solid var(--rule); color: var(--muted); font-size: .8rem; }
 @media (max-width: 640px) {
   body { padding: 0 0 40px; background: #fff; font-size: 16px; }
   .page { padding: 28px 20px 36px; box-shadow: none; }
   h1 { font-size: 1.7rem; }
-  h2 { font-size: 1.2rem; }
+  h2 { font-size: 1.3rem; }
+  h3 { font-size: 1.1rem; }
 }
 @media print {
   body { background: #fff; padding: 0; font-size: 12pt; }
@@ -151,12 +167,8 @@ footer { margin-top: 2.5rem; padding-top: .9rem; border-top: 1px solid var(--rul
 """
 
 
-def build_html(notes: dict) -> str:
-    title = _clean_inline(notes.get("title", "Poznámky"))
-    subject = _clean_inline(notes.get("subject", ""))
-    teacher = _clean_inline(notes.get("teacher", ""))
-    meta_bits = [x for x in (subject, teacher) if x and x.lower() not in {"neuvedeno", "neuvedeno."}]
-
+def build_html(doc: dict) -> str:
+    title, themes, multi = _doc_structure(doc)
     out: list[str] = []
     add = out.append
     add("<!doctype html>")
@@ -173,92 +185,55 @@ def build_html(notes: dict) -> str:
     add("<body>")
     add('<main class="page">')
     add(f"<h1>{html.escape(title)}</h1>")
-    if meta_bits:
-        add(f'<p class="meta">{html.escape(" · ".join(meta_bits))}</p>')
-    else:
-        add('<p class="meta">Poznámky z přednášky</p>')
-
-    if notes.get("summary"):
-        add("<h2>Shrnutí</h2>")
-        add("<ul>")
-        for item in notes["summary"]:
-            add(f"<li>{_html_inline(item)}</li>")
-        add("</ul>")
-
-    for sec in notes.get("sections") or []:
-        add(f"<h2>{_html_inline(sec.get('heading', ''))}</h2>")
-        add("<ul>")
-        for b in sec.get("bullets") or []:
-            subs = b.get("subbullets") or []
-            if subs:
-                add(f"<li>{_html_inline(b.get('text', ''))}<ul>")
-                for sub in subs:
-                    add(f"<li>{_html_inline(sub)}</li>")
+    for theme in themes:
+        if multi:
+            add(f"<h2>{_html_inline(theme.get('theme', ''))}</h2>")
+            htag = "h3"
+        else:
+            htag = "h2"
+        for sec in _theme_sections(theme):
+            add(f"<{htag}>{_html_inline(sec['heading'])}</{htag}>")
+            add("<ul>")
+            for b in sec["bullets"]:
+                if b["subbullets"]:
+                    add(f"<li>{_html_inline(b['text'])}<ul>")
+                    for sub in b["subbullets"]:
+                        add(f"<li>{_html_inline(sub)}</li>")
+                    add("</ul></li>")
+                else:
+                    add(f"<li>{_html_inline(b['text'])}</li>")
+            add("</ul>")
+        summary = [_clean_inline(x) for x in (theme.get("summary") or []) if _clean_inline(x)]
+        if summary:
+            add(f"<{htag}>Shrnutí</{htag}>")
+            add("<ul>")
+            for x in summary:
+                add(f"<li>{_html_inline(x)}</li>")
+            add("</ul>")
+        will, wont = _exam_groups(theme)
+        if will or wont:
+            add(f"<{htag}>K testu</{htag}>")
+            add("<ul>")
+            if will:
+                add("<li><strong>bude u testu</strong><ul>")
+                for it in will:
+                    add(f"<li>{_html_inline(_exam_line(it))}</li>")
                 add("</ul></li>")
-            else:
-                add(f"<li>{_html_inline(b.get('text', ''))}</li>")
-        add("</ul>")
-
-    if notes.get("terms"):
-        add("<h2>Pojmy</h2>")
-        add("<ul>")
-        for t in notes["terms"]:
-            add(f"<li>{_html_inline(_wrap_bold(t.get('term', '')))} – {_html_inline(t.get('definition', ''))}</li>")
-        add("</ul>")
-
-    possible, excluded = _split_flags(notes)
-    if possible:
-        add("<h2>Možné u testu</h2>")
-        add("<ul>")
-        for f in possible:
-            ts = _first_ts(f.get("source"))
-            meta = f"{f.get('reason', '')}, {int(round(float(f.get('confidence', 0)) * 100))} %"
-            suffix = f" ({ts}; {meta})" if ts else f" ({meta})"
-            add(
-                f"<li>{_html_inline(_wrap_bold(f.get('topic', '')))} – "
-                f"<span class=\"quote\">„{html.escape(f.get('quote', ''), quote=False)}“</span>"
-                f"<span class=\"small\">{html.escape(suffix)}</span></li>"
-            )
-        add("</ul>")
-    if excluded:
-        add("<h2>Co u testu nebude</h2>")
-        add("<ul>")
-        for f in excluded:
-            ts = _first_ts(f.get("source"))
-            suffix = f" ({ts})" if ts else ""
-            add(
-                f"<li>{_html_inline(_wrap_bold(f.get('topic', '')))} – "
-                f"<span class=\"quote\">„{html.escape(f.get('quote', ''), quote=False)}“</span>"
-                f"<span class=\"small\">{html.escape(suffix)}</span></li>"
-            )
-        add("</ul>")
-
-    if notes.get("qa"):
-        add("<h2>Otázky a vyjasnění</h2>")
-        add("<ul>")
-        for q in notes["qa"]:
-            ts = _first_ts(q.get("source"))
-            suffix = f" ({ts})" if ts else ""
-            add(
-                f"<li>{_html_inline(q.get('question', ''))} – "
-                f"{_html_inline(q.get('answer_summary', ''))}"
-                f"<span class=\"small\">{html.escape(suffix)}</span></li>"
-            )
-        add("</ul>")
-
-    if notes.get("questions_for_teacher"):
-        add("<h2>Na co se zeptat</h2>")
-        add("<ul>")
-        for q in notes["questions_for_teacher"]:
-            add(f"<li>{_html_inline(q)}</li>")
-        add("</ul>")
-
-    add('<footer>Vygenerováno z přepisu přednášky. Zkontroluj pojmy a označení u testu.</footer>')
+            if wont:
+                add("<li><strong>nebude u testu</strong><ul>")
+                for it in wont:
+                    add(f"<li>{_html_inline(_exam_line(it))}</li>")
+                add("</ul></li>")
+            add("</ul>")
     add("</main>")
     add("</body>")
     add("</html>")
     return "\n".join(out) + "\n"
 
+
+# ---------------------------------------------------------------------------
+# DOCX
+# ---------------------------------------------------------------------------
 
 def _set_run_font(run, *, size: float, bold: bool = False, underline: bool = False) -> None:
     run.font.name = FONT
@@ -276,8 +251,7 @@ def _set_run_font(run, *, size: float, bold: bool = False, underline: bool = Fal
 
 def _add_rich(paragraph, text: str, *, size: float = BODY_PT, bold: bool = False) -> None:
     text = _clean_inline(text)
-    parts = text.split("**")
-    for i, part in enumerate(parts):
+    for i, part in enumerate(text.split("**")):
         if not part:
             continue
         run = paragraph.add_run(part)
@@ -289,7 +263,7 @@ def _title(doc: Document, text: str) -> None:
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p.paragraph_format.space_before = Pt(0)
     p.paragraph_format.space_after = Pt(20)
-    r = p.add_run(text)
+    r = p.add_run(_clean_inline(text))
     _set_run_font(r, size=TITLE_PT, bold=False)
 
 
@@ -298,7 +272,7 @@ def _h1(doc: Document, text: str) -> None:
     p.paragraph_format.space_before = Pt(18)
     p.paragraph_format.space_after = Pt(8)
     p.paragraph_format.keep_with_next = True
-    r = p.add_run(text)
+    r = p.add_run(_clean_inline(text))
     _set_run_font(r, size=H1_PT, bold=True, underline=True)
 
 
@@ -307,7 +281,7 @@ def _h2(doc: Document, text: str) -> None:
     p.paragraph_format.space_before = Pt(12)
     p.paragraph_format.space_after = Pt(4)
     p.paragraph_format.keep_with_next = True
-    r = p.add_run(text)
+    r = p.add_run(_clean_inline(text))
     _set_run_font(r, size=H2_PT, bold=True)
 
 
@@ -325,7 +299,8 @@ def _bullet(doc: Document, text: str, *, level: int = 0) -> None:
     _add_rich(p, text, size=BODY_PT)
 
 
-def build_docx(notes: dict, out_path: Path) -> None:
+def build_docx(doc_data: dict, out_path: Path) -> None:
+    title, themes, multi = _doc_structure(doc_data)
     doc = Document()
     section = doc.sections[0]
     section.page_width = Cm(21.0)
@@ -335,7 +310,6 @@ def build_docx(notes: dict, out_path: Path) -> None:
     section.top_margin = Cm(2.8)
     section.bottom_margin = Cm(2.5)
 
-    # Base Normal style: Comfortaa 13.3 pt.
     normal = doc.styles["Normal"]
     normal.font.name = FONT
     normal.font.size = Pt(BODY_PT)
@@ -349,66 +323,50 @@ def build_docx(notes: dict, out_path: Path) -> None:
     normal.paragraph_format.space_after = Pt(0)
     normal.paragraph_format.line_spacing = 1.15
 
-    doc.core_properties.title = notes.get("title", "Poznámky")
-    doc.core_properties.subject = notes.get("subject", "")
-    doc.core_properties.author = notes.get("teacher", "")
+    doc.core_properties.title = title
+    doc.core_properties.subject = str(doc_data.get("subject", ""))
+    doc.core_properties.author = str(doc_data.get("teacher", ""))
 
-    _title(doc, notes.get("title", "Poznámky"))
+    _title(doc, title)
 
-    if notes.get("summary"):
-        _h1(doc, "Shrnutí")
-        for item in notes["summary"]:
-            _bullet(doc, str(item))
-
-    for sec in notes.get("sections") or []:
-        _h1(doc, sec.get("heading", ""))
-        for b in sec.get("bullets") or []:
-            _bullet(doc, b.get("text", ""))
-            for sub in b.get("subbullets") or []:
-                _bullet(doc, sub, level=1)
-
-    if notes.get("terms"):
-        _h1(doc, "Pojmy")
-        for t in notes["terms"]:
-            _bullet(doc, f"{_wrap_bold(t.get('term', ''))} – {t.get('definition', '')}")
-
-    if notes.get("exam_flags"):
-        possible, excluded = _split_flags(notes)
-        if possible:
-            _h1(doc, "Možné u testu")
-            for f in possible:
-                ts = _first_ts(f.get("source"))
-                meta = f"{f.get('reason', '')}, {int(round(float(f.get('confidence', 0)) * 100))} %"
-                suffix = f" ({ts}; {meta})" if ts else f" ({meta})"
-                _bullet(doc, f"{_wrap_bold(f.get('topic', ''))} – „{f.get('quote', '')}“{suffix}")
-        if excluded:
-            _h1(doc, "Co u testu nebude")
-            for f in excluded:
-                ts = _first_ts(f.get("source"))
-                suffix = f" ({ts})" if ts else ""
-                _bullet(doc, f"{_wrap_bold(f.get('topic', ''))} – „{f.get('quote', '')}“{suffix}")
-
-    if notes.get("qa"):
-        _h1(doc, "Otázky a vyjasnění")
-        for q in notes["qa"]:
-            ts = _first_ts(q.get("source"))
-            suffix = f" ({ts})" if ts else ""
-            _bullet(
-                doc,
-                f"{q.get('question', '')} – {_clean_inline(q.get('answer_summary', ''))}{suffix}",
-            )
-
-    if notes.get("questions_for_teacher"):
-        _h1(doc, "Na co se zeptat")
-        for q in notes["questions_for_teacher"]:
-            _bullet(doc, q)
+    for theme in themes:
+        if multi:
+            _h1(doc, theme.get("theme", ""))
+            head = _h2
+        else:
+            head = _h1
+        for sec in _theme_sections(theme):
+            head(doc, sec["heading"])
+            for b in sec["bullets"]:
+                _bullet(doc, b["text"])
+                for sub in b["subbullets"]:
+                    _bullet(doc, sub, level=1)
+        summary = [_clean_inline(x) for x in (theme.get("summary") or []) if _clean_inline(x)]
+        if summary:
+            head(doc, "Shrnutí")
+            for x in summary:
+                _bullet(doc, x)
+        will, wont = _exam_groups(theme)
+        if will or wont:
+            head(doc, "K testu")
+            if will:
+                _bullet(doc, "**bude u testu**")
+                for it in will:
+                    _bullet(doc, _exam_line(it), level=1)
+            if wont:
+                _bullet(doc, "**nebude u testu**")
+                for it in wont:
+                    _bullet(doc, _exam_line(it), level=1)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     doc.save(out_path)
 
 
+# ---------------------------------------------------------------------------
+# PDF / entry point
+# ---------------------------------------------------------------------------
+
 def docx_to_pdf(docx_path: Path, pdf_path: Path | None = None, timeout: int = 180) -> Path | None:
-    """Convert with LibreOffice if available; PDF opens on any device."""
     exe = shutil.which("soffice") or shutil.which("libreoffice")
     if not exe:
         print("LibreOffice not found; skipping PDF (DOCX and HTML still written)")
@@ -452,14 +410,14 @@ def render_notes(
     pdf_name: str = "notes.pdf",
     make_pdf: bool = True,
 ) -> tuple[Path, Path, Path, Path | None]:
-    notes = read_json(notes_path)
+    doc = read_json(notes_path)
     out_dir.mkdir(parents=True, exist_ok=True)
     md_path = out_dir / md_name
     docx_path = out_dir / docx_name
     html_path = out_dir / html_name
-    md_path.write_text(build_markdown(notes), encoding="utf-8")
-    html_path.write_text(build_html(notes), encoding="utf-8")
-    build_docx(notes, docx_path)
+    md_path.write_text(build_markdown(doc), encoding="utf-8")
+    html_path.write_text(build_html(doc), encoding="utf-8")
+    build_docx(doc, docx_path)
     pdf_path = docx_to_pdf(docx_path, out_dir / pdf_name) if make_pdf else None
     written = [str(md_path), str(html_path), str(docx_path)]
     if pdf_path:
@@ -469,7 +427,7 @@ def render_notes(
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Phase 0: render notes")
+    ap = argparse.ArgumentParser(description="Phase 0: render pure notes")
     ap.add_argument("notes", type=Path)
     ap.add_argument("--out-dir", type=Path, default=ROOT / "samples" / "phase0-output")
     ap.add_argument("--md-name", default="notes.md")

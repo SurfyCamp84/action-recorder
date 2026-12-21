@@ -1,27 +1,28 @@
 # Phase 0 — quality spike
 
-Plain Python CLI: audio → Groq Whisper → multi-pass DeepSeek notes → Markdown + HTML + DOCX + PDF. No Android, no web UI, no database.
+Plain Python CLI: audio → Groq Whisper → web fact-check → multi-pass DeepSeek pure notes → rendered year/theme document (Markdown, HTML, DOCX, PDF). No Android, no web UI, no database.
 
-## Notes pipeline (quality-first)
+## Notes pipeline (quality-first, pure notes)
 
-`notes.py` does not make one rushed call. For every lecture it runs:
+`notes.py` produces **pure výpisky** (headings + hyphen bullets, bold inline terms, definitions inline) and merges them into one big document per **year**, organised by **bigger themes** (e.g. `2026` → `Romantismus`):
 
-1. **analysis** — extract entities (with canonical names/aliases and merged facts), key points, definitions, exam cues, audience Q&A and uncertainties from the transcript.
-2. **compose** — write a structured draft in the user's style (style guide + analysis + transcript).
-3. **quality report** (`quality.py`) — deterministic checks for repeated entities, repeated bold terms, near-duplicate bullets, repeated phrases, summary/body overlap, glossary issues and weak exam flags. It never edits notes.
-4. **edit (1–2 rounds)** — a strict editor model rewrites the draft using the quality report: merges repeated entity mentions into one canonical bullet, removes duplicate facts/filler, rewrites the summary as synthesis, keeps `terms` to real concepts, drops weak/garbled exam flags, verifies facts and quotes. A second round runs only if the quality gate still reports issues; the better-scoring version is kept.
-5. **verify** — schema normalisation + verbatim exam-flag quote verification against the transcript; quality report stored.
+1. **analysis** — extract entities (canonical names, `spoken_as` ASR forms, merged facts), definitions, exam cues and uncertainties from the transcript. No Q&A, no summary, no glossary.
+2. **factcheck (web)** — `factcheck.py` queries Wikipedia (cs/en) and DuckDuckGo (parallel, cached) for checkable names/terms and builds a verified-facts context. The model uses it only to fix obvious ASR/name/title/date errors; sources stay in `factcheck.json`.
+3. **compose** — style guide + analysis + verified facts + transcript → draft pure notes (`sections` + internal `exam_flags`).
+4. **quality report** (`quality.py`) — deterministic checks: repeated entities across sections, repeated bold terms, near-duplicate bullets, repeated phrases, summary/body overlap, weak/too-short/unverifiable exam flags. It never edits notes.
+5. **edit / merge** — strict editor merges the new lecture into the existing theme notes (if any), dedupes repeated entities/facts across lectures, keeps all substantive content, and writes the final theme doc: `sections`, theme `summary` (2–4 bullets, at the end of the theme), and one consolidated `exam` section (`will` = bude u testu, `wont` = nebude u testu, at the very end of the theme). A second editor round runs only if the quality gate still fails; the better-scoring result is kept.
+6. **verify** — schema normalisation + verbatim exam-flag quote verification against the transcript; final quality report; `year.json` updated.
 
-The final notes content is written by the model, not patched by code. `--edit-rounds 2` (default) allows one retry; use `--edit-rounds 1` for faster runs. Model calls are always `deepseek-v4.1-flash` with `reasoning_effort=max` (or `high`).
+The final notes content is written by the model editor pass, never hand-patched by code. No Q&A / "Na co se zeptat" / glossary sections are generated.
 
 ## Requirements
 
-- Python 3.12, `ffmpeg`, `ffprobe` (and `pandoc` available for later document work)
+- Python 3.12, `ffmpeg`, `ffprobe`, LibreOffice Writer (for PDF; optional — skipped if missing), fonts-comfortaa for the PDF
 - `.env` in the repo root with:
   - `GROQ_API_KEY`
   - `OPENCODE_API_KEY`
   - `OPENCODE_MODEL=deepseek-v4.1-flash`
-  - `OPENCODE_REASONING_EFFORT=max` (or `high`)
+  - `OPENCODE_REASONING_EFFORT=high` (or `low`/`max`)
 - Virtualenv:
 
 ```bash
@@ -31,39 +32,43 @@ python3 -m venv .venv
 
 ## Model rule
 
-The OpenCode Go key is used **only** for `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash 1214), with `reasoning_effort` set to `high` or `max`. The code refuses any other model or effort; no fallback to other OpenCode Go models.
+The OpenCode Go key is used **only** for `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash 1214). Efforts `low`, `high`, `max` are allowed (default `high` for speed; `max` optional per stage). The code refuses any other model or effort. Do not switch to another model without asking/telling the user first.
 
 ## Run
 
 ```bash
 .venv/bin/python phase0/pipeline.py samples/lecture-15min.m4a \
-  --subject "Neuvedeno" \
-  --teacher "Neuvedeno" \
-  --effort max
+  --subject "Čeština" --teacher "Neuvedeno" \
+  --theme "Romantismus" --year 2026 \
+  --lecture-id lecture-15min --lecture-date 2026-12-21 \
+  --effort high
 ```
+
+To add another lecture to the same theme document, run again with the same `--out-dir`, `--theme`/`--year` and a new `--lecture-id` (the existing theme notes are merged into the new output). Use `--reset-theme` to start the theme fresh. Use `--force` to recompute the current lecture; per-stage overrides `--analysis-effort`, `--compose-effort`, `--edit-effort` are available; `--no-factcheck` disables web lookups.
 
 Outputs go to `samples/phase0-output/` (git-ignored):
 
 ```text
 audio.flac
 chunks/
-transcript.json
+transcript.json            # includes source_lufs / normalized_lufs
 transcript.txt
-notes.analysis.json
+notes.analysis.json        # pass 1: deduplicated fact base
 notes.analysis.raw.json
-notes.draft.json
+factcheck.json             # web queries + sources + verified context
+factcheck.cache.json
+lecture.json               # current lecture pure notes + internal exam_flags
+notes.draft.json           # pass 2: draft pure notes
 notes.draft.raw.json
-notes.quality.draft.json
-notes.edit1.json
+notes.quality.draft.json   # deterministic quality report on draft
+notes.edit1.json           # pass 3: editor output (theme doc); edit2 if quality gate fails
 notes.edit1.raw.json
 notes.quality.edit1.json
-notes.edit2.json          # only if a second editor round runs
-notes.edit2.raw.json
-notes.quality.edit2.json
-notes.quality.json
-notes.json
-notes.meta.json
-notes.raw.json
+notes.json                 # final merged theme doc (sections, summary, exam, lectures)
+notes.quality.json         # final deterministic quality report
+year.json                  # year doc with themes list (render input)
+notes.meta.json            # stage timings, token usage, efforts, quality before/after
+notes.raw.json             # raw API response of selected editor round
 notes.md
 notes.html
 notes.docx
@@ -71,32 +76,37 @@ notes.pdf
 run.json
 ```
 
-`notes.pdf` is produced with LibreOffice (`soffice --headless`) when it is installed; if it is missing, the PDF step is skipped and Markdown/HTML/DOCX are still written. The PDF embeds Comfortaa, so it looks the same on a phone with no fonts installed.
+## Audio preprocessing
+
+`common.normalize_audio` uses two-pass loudness normalization (`highpass=80` + `loudnorm` measured pass + linear apply) targeting ≈ −14 LUFS integrated with true peak ≤ −1.5 dBTP, 16 kHz mono FLAC. Quiet recordings are boosted for ASR without clipping; source/output LUFS are stored in `transcript.json`. Target is configurable via `AUDIO_TARGET_LUFS`.
 
 ## Individual stages
 
 ```bash
-# Groq transcription + silence chunking + cache
+# Groq transcription + silence chunking + cache (loudness-normalized audio)
 .venv/bin/python phase0/transcribe.py samples/lecture-15min.m4a
 
-# Notes only (analysis -> draft -> quality -> editor -> verify)
-.venv/bin/python phase0/notes.py samples/phase0-output/transcript.json --effort max --edit-rounds 2
+# Web factcheck only (from analysis JSON)
+.venv/bin/python phase0/factcheck.py samples/phase0-output/notes.analysis.json --out-dir samples/phase0-output
 
-# Deterministic quality report for any notes.json
-.venv/bin/python phase0/quality.py samples/phase0-output/notes.json \
-  samples/phase0-output/transcript.json --analysis samples/phase0-output/notes.analysis.json
+# Notes only (analysis -> factcheck -> compose -> quality -> editor merge -> verify)
+.venv/bin/python phase0/notes.py samples/phase0-output/transcript.json --out-dir samples/phase0-output \
+  --subject "Čeština" --theme "Romantismus" --year 2026 --lecture-id lecture-15min \
+  --effort high --reset-theme --force
 
-# Render Markdown + HTML + DOCX + PDF from notes.json
-.venv/bin/python phase0/render.py samples/phase0-output/notes.json
+# Deterministic quality report for any notes JSON
+.venv/bin/python phase0/quality.py samples/phase0-output/notes.json samples/phase0-output/transcript.json \
+  --analysis samples/phase0-output/notes.analysis.json
+
+# Render Markdown + HTML + DOCX + PDF from the year/theme doc
+.venv/bin/python phase0/render.py samples/phase0-output/year.json
 ```
 
-Pass `--no-pdf` to skip the LibreOffice step. The DOCX is a standard OOXML file (validated by opening it in LibreOffice 24.2 and converting it to PDF); `notes.html` opens in any browser and is phone-friendly.
-
-`transcribe.py` caches each chunk response in `chunks/` by chunk hash, so re-runs do not re-spend Groq quota. `notes.py` caches `notes.json` + `notes.meta.json`; use `--force` to regenerate (all model passes). `notes.meta.json` stores per-stage timings, usage, prompt hashes and quality scores before/after the editor pass.
+`transcribe.py` caches each chunk response in `chunks/` by chunk hash, so re-runs do not re-spend Groq quota. `notes.py` caches `notes.json` + `notes.meta.json` for the same lecture/transcript; use `--force` to recompute.
 
 ## Style
 
-`style_guide.md` describes both the formatting rules extracted from the user's notes (Comfortaa, hyphen bullets, bold key terms, underlined section headings, generous margins, black on white) and the content-quality rules (one canonical place per entity, no duplicate bullets, synthetic summary, concept-only glossary, strong exam flags). The DOCX renderer builds that style directly with `python-docx`.
+`style_guide.md` describes both the formatting rules extracted from the user's notes (Comfortaa, hyphen bullets, bold key terms, underlined headings, generous margins, black on white) and the content-quality rules (one canonical place per entity, no duplicate bullets, inline definitions, pure notes only, theme-level summary/exam). The DOCX/HTML/PDF renderer builds the year/theme document from `year.json`.
 
 ## Safety
 

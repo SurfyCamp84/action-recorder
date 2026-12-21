@@ -335,7 +335,13 @@ def _flag_issues(notes: dict, transcript: dict) -> list[dict]:
     return issues
 
 
-def build_quality_report(notes: dict, transcript: dict, analysis: dict | None = None) -> dict:
+def build_quality_report(
+    notes: dict,
+    transcript: dict,
+    analysis: dict | None = None,
+    *,
+    check_summary: bool = True,
+) -> dict:
     items = _flatten(notes)
     body_items = [it for it in items if it["kind"] in {"bullet", "subbullet"}]
     summary_items = [it for it in items if it["kind"] == "summary"]
@@ -387,38 +393,39 @@ def build_quality_report(notes: dict, transcript: dict, analysis: dict | None = 
     duplicate_bullets = _duplicate_bullets(items)
 
     summary_issues = []
-    if not (2 <= len(summary_items) <= 4):
-        summary_issues.append(
-            {
-                "severity": "warning",
-                "kind": "summary_count",
-                "detail": f"Summary has {len(summary_items)} bullets; expected 2-4.",
-            }
-        )
-    body_sets = [set(_tokens(it["text"])) for it in body_items]
-    for s in summary_items:
-        stoks = set(_tokens(s["text"]))
-        for it, btoks in zip(body_items, body_sets):
-            if _jaccard(stoks, btoks) >= 0.45 or _containment(stoks, btoks) >= 0.7:
-                summary_issues.append(
-                    {
-                        "severity": "warning",
-                        "kind": "summary_duplicates_body",
-                        "detail": f"Summary bullet repeats body ({it['location']}): {s['text'][:120]}",
-                    }
-                )
-                break
-        if len(_words(s["text"])) > 32:
+    if check_summary and "summary" in notes:
+        if not (2 <= len(summary_items) <= 4):
             summary_issues.append(
                 {
                     "severity": "warning",
-                    "kind": "summary_too_long",
-                    "detail": f"Summary bullet has {len(_words(s['text']))} words; keep it short.",
+                    "kind": "summary_count",
+                    "detail": f"Summary has {len(summary_items)} bullets; expected 2-4.",
                 }
             )
+        body_sets = [set(_tokens(it["text"])) for it in body_items]
+        for s in summary_items:
+            stoks = set(_tokens(s["text"]))
+            for it, btoks in zip(body_items, body_sets):
+                if _jaccard(stoks, btoks) >= 0.45 or _containment(stoks, btoks) >= 0.7:
+                    summary_issues.append(
+                        {
+                            "severity": "warning",
+                            "kind": "summary_duplicates_body",
+                            "detail": f"Summary bullet repeats body ({it['location']}): {s['text'][:120]}",
+                        }
+                    )
+                    break
+            if len(_words(s["text"])) > 32:
+                summary_issues.append(
+                    {
+                        "severity": "warning",
+                        "kind": "summary_too_long",
+                        "detail": f"Summary bullet has {len(_words(s['text']))} words; keep it short.",
+                    }
+                )
 
-    term_issues = _term_issues(notes, analysis, body_items)
-    flag_issues = _flag_issues(notes, transcript)
+    term_issues = _term_issues(notes, analysis, body_items) if notes.get("terms") else []
+    flag_issues = _flag_issues(notes, transcript) if "exam_flags" in notes else []
 
     question_issues = []
     questions = [q for q in (notes.get("questions_for_teacher") or []) if isinstance(q, str) and q.strip()]

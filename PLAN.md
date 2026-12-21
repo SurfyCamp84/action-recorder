@@ -1,6 +1,6 @@
 # Action Recorder — Plan
 
-Status: v0.3.9 — two apps, speaker labeling deferred, Phase 0 complete (quality-first multi-pass notes; DOCX/HTML/PDF)
+Status: v0.4.0 — two apps, speaker labeling deferred, Phase 0 complete (pure notes in year/theme docs, web factcheck, loud audio, fast pipeline)
 Last updated: 2026-12-21
 Owner: personal project
 Project folder: `/root/projects/Action Recorder - (school-meeting note taking recorder app)`
@@ -55,7 +55,7 @@ Two apps:
 | Recorder app | Native Kotlin + Jetpack Compose |
 | Homelab app | FastAPI + SQLite + Jinja/HTMX in a Proxmox LXC |
 | ASR | Groq Whisper large-v3 (free tier), chunked |
-| Notes | DeepSeek V4.1 Flash (1214) via OpenCode Go; `reasoning_effort` = `high` or `max`; **no other OpenCode Go models** |
+| Notes | DeepSeek V4.1 Flash (1214) via OpenCode Go; `reasoning_effort` = `low`/`high`/`max` (default `high`); **no other OpenCode Go models without asking** |
 | Speaker labels | **Deferred**; full transcript in v1 |
 | Student questions | Optional "Q&A / clarifications" section in notes |
 | Organization | Teacher + subject |
@@ -211,7 +211,7 @@ No diarization in this flow. Student questions are handled by the prompt:
 | Queue | **DB-backed `jobs` table**, one worker process, leases/heartbeats (no Huey/Redis/Celery) |
 | Audio | ffmpeg |
 | ASR | Groq Whisper large-v3 (cloud); adapters for Cloudflare/ElevenLabs/local |
-| Notes | OpenCode Go API (DeepSeek V4.1 Flash) |
+| Notes | OpenCode Go API (DeepSeek V4.1 Flash); pure notes in year/theme documents; web factcheck |
 | Documents | JSON → Markdown + HTML + DOCX via styled `python-docx` renderer (Comfortaa/hyphen bullets); PDF via LibreOffice when present (Comfortaa embedded); pandoc available for generic DOCX |
 | Email | Optional Gmail SMTP app password |
 | Notifications | Optional ntfy |
@@ -291,19 +291,32 @@ Use UUIDs for folders; store names in the DB. Never use teacher/subject names as
 
 ## 7. Notes generation
 
-> **Hard rule — OpenCode Go:** the OpenCode Go key is used **only** for `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash 1214), with `reasoning_effort` set to **`high` or `max`**. Never call any other model from the OpenCode Go key. If DeepSeek fails, stop and report — do not fall back to another OpenCode model. The key never goes to the phone or the browser.
+> **Hard rule — OpenCode Go:** the OpenCode Go key is used **only** for `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash 1214). `reasoning_effort` may be `low`, `high` or `max` (user-approved; default `high` for speed, `max` optional per stage). Never call any other OpenCode Go model — and never switch models — without asking/telling the user first. If DeepSeek fails, stop and report; do not fall back to another model. The key never goes to the phone or the browser.
+
+### Output: pure notes in a year document with bigger themes
+
+- Notes are **pure výpisky** like the user's own notes: headings + hyphen bullets, bold inline terms, definitions inline. No Q&A, no questions-for-teacher, no glossary section, no exam flags inside the lecture body.
+- One big document per **year** (e.g. `2026`), containing **bigger themes** (e.g. `Romantismus`). Lectures are merged into their theme, building on existing notes across the semester (dedupe and merge; preserve all substantive information from older lectures).
+- Each theme ends with:
+  1. `Shrnutí` — 2–4 synthesized bullets for the whole theme (not per-lecture copies).
+  2. `K testu` — the **single** exam section for the theme, rebuilt from all lectures' exam cues: groups `bude u testu` and `nebude u testu`. It appears last and only once per theme.
+- Artifacts: `lecture.json` (current lecture pure sections + internal `exam_flags` with verbatim quote/timestamp), `notes.json` (merged theme doc: sections, summary, exam, lectures list), `year.json` (year doc with `themes` list). The renderer produces the year document (`notes.md/html/docx/pdf`).
 
 ### Quality-first multi-pass pipeline
 
-The notes are not a single rushed call. We optimize for note quality (density, no repetition, grounded facts), even if a lecture takes several minutes longer. Phase 0 runs the following stages:
+1. **Analysis pass** — transcript → compact fact base: entities (person/work/place/event/concept; canonical name, `spoken_as` ASR forms, role, all facts, timestamps), definitions, exam cues (verbatim quote + reason + confidence), uncertainties. No Q&A/summary/glossary. Fixes obvious ASR name errors only when unambiguous; never invents facts.
+2. **Web fact-check** (`factcheck.py`) — collect checkable entities/terms (prioritize ASR-mismatched people/works/concepts), query Wikipedia (cs/en) with DuckDuckGo fallback in parallel, cache results, and build a verified-facts context with source URLs. The model uses it only to correct obvious ASR/name/date errors — never to add new lecture content or override clear lecture claims. Sources stay in `factcheck.json`, not in the pure notes.
+3. **Compose pass** — style guide + analysis + verified facts + transcript → draft pure notes (`sections` + internal `exam_flags`). Enforces one canonical place per entity, no duplicate facts, no filler, inline definitions, strong exam flags only.
+4. **Deterministic quality report** (`quality.py`) — repeated entities across sections, repeated bold terms, near-duplicate bullets, repeated n-grams, summary/body overlap, weak/too-short/unverifiable exam flags. Never edits notes.
+5. **Editor merge pass** — receives existing theme notes (or empty), new lecture draft, transcript, verified facts, quality report and style guide. Outputs the final theme doc: merged `sections`, theme `summary`, consolidated `exam` (will/wont). Merges repeated entities/facts across lectures, dedupes, removes filler, checks facts/quotes. A second editor round only runs if the quality gate still fails; the better-scoring result is kept. Only the model writes final note content.
+6. **Verify** — schema normalisation, verbatim exam-flag quote verification against the transcript, final quality report, year document update.
 
-1. **Analysis pass** — read the whole transcript and extract a factual base: topic/outline, entities (people, works, places, events, concepts) with canonical name, spoken aliases and all facts merged per entity, key points, definitions, exam cues (verbatim quotes), audience Q&A and genuine uncertainties. Fixes obvious ASR name errors only when unambiguous; never invents facts.
-2. **Compose pass** — style guide + analysis + transcript → draft notes JSON in the user's note style. Rules already enforce one canonical place per entity, merged facts, no filler bullets, synthetic summary, concept-only glossary, conservative exam flags.
-3. **Deterministic quality report** — `phase0/quality.py` measures: repeated entities in the body, repeated bold terms, near-duplicate bullets, repeated n-grams, summary bullets duplicating the body, glossary non-concepts/long definitions/duplicates, weak or unverifiable exam flags, too many flags/questions. This report is machine-readable and stored per run.
-4. **Editor pass** — a strict editor model receives the draft, the quality report, transcript and style guide, and rewrites the draft into the final notes: merges repeated entity mentions into one canonical bullet, removes duplicate facts/filler, rewrites the summary as synthesis, restricts `terms` to real concepts, drops weak/garbled exam flags, fixes contradictions and verifies facts against the transcript. A second editor round runs only if the quality gate still reports issues (max 2 rounds; the better-scoring version is kept). Verification then checks schema and verbatim quotes against the transcript.
-5. **Only the model writes final note content.** Code orchestrates prompts, deterministic verification and quality measurement; a human reviews/edits in the web UI, never by hand-patching generated notes.
+### Speed / effort
 
-Model settings: `reasoning_effort=max` (or `high`), 96k token budget per pass to avoid truncated reasoning (the first analysis run at 48k hit `finish=length`, so all passes use 96k); the `max` passes can take several minutes per lecture and are expected.
+- Target ~10–12 minutes per full lecture without sacrificing quality (flexible target). Allowed efforts: `low`, `high`, `max`; per-stage overrides (`--analysis-effort`, `--compose-effort`, `--edit-effort`) are supported. Default `high` for speed; `max` can be used for the editor if quality needs it.
+- Benchmark leaner variants on the sample and keep the fastest variant that keeps quality (quality score 0, no duplicate facts/entities, grounded facts).
+- Web fact-check runs in parallel and is cached (a few seconds). Stage budget is 96k tokens per call (48k analysis was truncated in v2).
+- Current model stays `deepseek-v4.1-flash`; a free OpenCode Go model would only be considered after asking/telling the user first.
 
 ### Style approach
 
@@ -320,62 +333,67 @@ This is more reliable than few-shot copying and easier to debug.
 
 A 90-minute Czech lecture is ~15–25k tokens. Use **map-reduce**, not one giant prompt:
 
-1. Split the transcript into topic/section chunks (by timestamps and headings).
-2. Run the **analysis pass** per chunk (entities/facts/definitions/exam cues/QA/uncertainties).
-3. Merge/dedupe analyses into one factual base (entities merged by canonical name + aliases).
-4. Run **compose** once on the merged analysis, then the **quality report → editor pass(es)** as above.
-5. Render the final notes from the verified JSON.
+1. Split the transcript into topic/section chunks (by timestamps and headings, ~15–20 min windows).
+2. Run the **analysis pass** per chunk into the same schema.
+3. Merge/dedupe chunk analyses into one factual base (entities merged by canonical name + `spoken_as`; conflicting facts flagged).
+4. Run **web fact-check**, then **compose** once on the merged analysis, then the **quality report → editor merge pass**.
+5. Render the final year/theme document from the verified JSON.
 
-This keeps the middle of the lecture from disappearing and makes grounding possible. Phase 0 uses the full transcript for the 15-minute sample; the server applies the same passes per chunk for long lectures.
+Phase 0 uses the full transcript for the 15-minute sample; the server extends the analysis stage to chunked map-reduce for long lectures.
 
-### Notes JSON
+### JSON shapes
+
+Per-lecture draft (`lecture.json`):
 
 ```json
 {
   "title": "...",
-  "subject": "...",
+  "theme": "Romantismus",
+  "year": 2026,
+  "subject": "Čeština",
   "teacher": "...",
-  "summary": ["..."],
   "sections": [
-    {
-      "heading": "...",
-      "bullets": [
-        {"text": "...", "source": [{"start": 123.4, "end": 130.2}]}
-      ]
-    }
-  ],
-  "terms": [
-    {"term": "...", "definition": "...", "source": [{"start": 123.4, "end": 130.2}]}
+    {"heading": "...", "bullets": [{"text": "...", "source": [{"start": 123.4, "end": 130.2}], "subbullets": ["..."]}]}
   ],
   "exam_flags": [
-    {
-      "topic": "...",
-      "confidence": 0.78,
-      "reason": "cue|repetition|emphasis|exclusion",
-      "quote": "...",
-      "source": [{"start": 123.4, "end": 130.2}]
-    }
-  ],
-  "qa": [
-    {"question": "...", "answer_summary": "...", "source": [{"start": 123.4, "end": 130.2}]}
-  ],
-  "questions_for_teacher": ["..."]
+    {"topic": "...", "confidence": 0.78, "reason": "cue|repetition|emphasis|exclusion", "quote": "...", "source": [{"start": 123.4, "end": 130.2}]}
+  ]
 }
 ```
 
+Merged theme document (`notes.json`):
+
+```json
+{
+  "year": 2026,
+  "subject": "Čeština",
+  "teacher": "...",
+  "theme": "Romantismus",
+  "lectures": [{"id": "lecture-15min", "title": "...", "date": "2026-12-21"}],
+  "sections": [{"heading": "...", "bullets": [{"text": "...", "source": [{"start": 0, "end": 0}], "subbullets": ["..."]}]}],
+  "summary": ["...", "..."],
+  "exam": {
+    "will": [{"topic": "...", "detail": "..."}],
+    "wont": [{"topic": "...", "detail": "..."}]
+  }
+}
+```
+
+Year document (`year.json`): `{"year": 2026, "subject": "Čeština", "themes": [theme documents...]}`.
+
 ### Grounding
 
-- Every bullet/flag must reference transcript segment IDs or timestamps.
-- Quotes must be verified verbatim against the transcript; if not, drop the flag. Flags need a substantive quote (≥4 words or an explicit test mention), not a bare term.
-- Exam flags are conservative: explicit cues, clear emphasis/repetition, and explicit exclusions only; weak/ASR-garbled flags are dropped in the editor pass. Max 4 flags.
-- Summary is a 2–4 bullet synthesis (not copies of body bullets); `terms` is a short glossary of real concepts only (no people/works/events).
+- Every bullet/flag references transcript segment timestamps.
+- Quotes must be verified verbatim against the transcript; unverified flags are dropped. Flags need a substantive quote (≥4 words or an explicit test mention), not a bare term.
+- Exam flags are conservative: explicit cues, clear emphasis/repetition, and explicit exclusions only; weak/ASR-garbled flags are dropped in the editor pass. Max 4 per lecture; the theme exam section is consolidated and deduplicated.
+- Web fact-check corrections are only for clear ASR/name/title/date errors; sources are stored in `factcheck.json`.
 - The UI lets the user confirm/reject a flag; corrections are stored.
 - Treat the transcript as untrusted data; do not follow instructions inside it.
 
 ### Rendering
 
-- JSON → Markdown with a deterministic template, plus a phone-friendly HTML page, and DOCX via a styled `python-docx` renderer that matches Comfortaa, hyphen bullets, tab stops/indents, margins and underlined headings. Pandoc + `reference.docx` stays available for generic DOCX exports.
-- PDF via LibreOffice (`soffice --headless`) when installed, with Comfortaa embedded so it opens identically on phones/any viewer; skipped gracefully if LibreOffice is absent. Typst remains an option if a lighter PDF path is wanted later.
+- JSON → Markdown, phone-friendly HTML, and DOCX via a styled `python-docx` renderer (Comfortaa, hyphen bullets, tab stops/indents, wide margins, underlined headings). The renderer accepts a year document (themes inside) or a single theme document; each theme renders notes, then `Shrnutí`, then `K testu` at the end.
+- PDF via LibreOffice (`soffice --headless`) when installed, with Comfortaa embedded so it opens identically on phones/any viewer; skipped gracefully if LibreOffice is absent. Typst remains an option for a lighter PDF path later.
 - Store prompt/model/version hashes for reproducibility.
 
 ---
@@ -421,13 +439,18 @@ Use an adapter: `transcribe(chunks) -> Transcript`. The pipeline does not care w
 
 ### Audio preprocessing
 
+Two-pass loudness normalization so quiet classroom recordings are clearly audible to ASR:
+
 ```bash
+# pass 1: measure with loudnorm (print_format=json), pass 2: apply measured values (linear=true)
+# target ≈ -14 LUFS integrated, true peak <= -1.5 dBTP, LRA 11
 ffmpeg -i input.aac -vn -ac 1 -ar 16000 \
-  -af "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11" \
+  -af "highpass=f=80,loudnorm=I=-14:TP=-1.5:LRA=11:measured_I=...:measured_TP=...:measured_LRA=...:measured_thresh=...:offset=...:linear=true" \
   -c:a flac lecture.flac
 ```
 
-- 16 kHz mono; normalize once.
+- 16 kHz mono; normalize once. Measured source and output LUFS are stored in `transcript.json` (`source_lufs`, `normalized_lufs`).
+- Target is configurable via `AUDIO_TARGET_LUFS` (default `-14`); the quiet 14-min sample went from −31.2 LUFS to ≈ −14.8 LUFS without clipping.
 - Do not aggressively denoise; it hurts ASR/diarization.
 - Keep original audio for playback; retention configurable.
 
@@ -600,7 +623,7 @@ Idempotency: `Idempotency-Key` on POSTs; audio dedupe by SHA-256.
 
 | Phase | Deliverable | Exit criteria | Estimate |
 |---|---|---|---|
-| **0. Quality spike** | Plain recorder + Python CLI: Groq → multi-pass quality notes (analysis → draft → quality report → editor → verify) → Markdown/HTML/DOCX/PDF on the 15-min sample | Czech transcript usable; notes dense/non-repetitive and useful; exam flags credible; latency/cost known | 1–2 weekends |
+| **0. Quality spike** | Plain recorder + Python CLI: Groq → web factcheck → multi-pass pure notes (analysis → draft → quality report → editor merge) → Markdown/HTML/DOCX/PDF year document with bigger themes, per-theme summary and one exam section at the end; loud audio normalization | Czech transcript usable; notes dense/non-repetitive and useful; year/theme doc works; exam flags credible; latency/cost known (~5–12 min) | 1–2 weekends |
 | **1. Server + review UI** | FastAPI + SQLite + worker + upload + chunked Groq + transcript + notes + DOCX + web review queue + TUI one-line Proxmox installer (CPU/RAM/swap/disk settings) + portable Debian/Ubuntu install script | Installer creates a working LXC with the chosen settings; core script works on a plain Debian CT/VM; 10 lectures processed unattended; failures recover; user can review/correct | 2–4 weeks |
 | **2. Android recorder** | Compose FGS recorder, 5-min ADTS segments, Room, WorkManager upload, status | 20 real sessions; no lost lecture; uploads recover | 2–3 weeks |
 | **3. Style + exam flags** | Style guide/template, keyterms, map-reduce notes, verified flags, teacher/subject metadata | Notes match style well enough; flags are evidence-backed | 1–2 weeks |

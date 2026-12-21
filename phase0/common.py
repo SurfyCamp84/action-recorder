@@ -45,9 +45,80 @@ def probe_duration(path: Path) -> float:
     return float(p.stdout.strip())
 
 
-def normalize_audio(src: Path, dst: Path) -> float:
-    """Convert to 16 kHz mono FLAC, high-pass + loudness normalize."""
+TARGET_LUFS = float(os.environ.get("AUDIO_TARGET_LUFS", "-14"))
+TARGET_TP = -1.5
+TARGET_LRA = 11.0
+
+
+def _parse_loudnorm_json(stderr: str):
+    matches = list(re.finditer(r"\{\s*\"input_i\".*?\}", stderr or "", re.S))
+    if not matches:
+        return None
+    try:
+        return json.loads(matches[-1].group(0))
+    except ValueError:
+        return None
+
+
+def integrated_lufs(path: Path) -> float | None:
+    p = run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-nostats",
+            "-i",
+            str(path),
+            "-vn",
+            "-af",
+            "ebur128=framelog=quiet",
+            "-f",
+            "null",
+            "-",
+        ],
+        check=False,
+    )
+    m = re.search(r"Integrated loudness:\s*\n\s*I:\s*(-?[0-9.]+)\s*LUFS", p.stderr or "")
+    return float(m.group(1)) if m else None
+
+
+def normalize_audio(src: Path, dst: Path, *, target_lufs: float | None = None) -> float:
+    """Convert to 16 kHz mono FLAC, high-pass + two-pass loudnorm for ASR.
+
+    Quiet lecture recordings are lifted to a consistent ~-14 LUFS (true peak
+    <= -1.5 dBTP) so the ASR hears speech clearly without clipping.
+    """
     dst.parent.mkdir(parents=True, exist_ok=True)
+    target = float(target_lufs if target_lufs is not None else TARGET_LUFS)
+    base_af = f"highpass=f=80,loudnorm=I={target}:TP={TARGET_TP}:LRA={TARGET_LRA}"
+    measure = run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-nostats",
+            "-i",
+            str(src),
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-af",
+            f"{base_af}:print_format=json",
+            "-f",
+            "null",
+            "-",
+        ],
+        check=False,
+    )
+    measured = _parse_loudnorm_json(measure.stderr or "")
+    if measured:
+        af = (
+            f"{base_af}:measured_I={measured.get('input_i')}:measured_TP={measured.get('input_tp')}:"
+            f"measured_LRA={measured.get('input_lra')}:measured_thresh={measured.get('input_thresh')}:"
+            f"offset={measured.get('target_offset')}:linear=true"
+        )
+    else:
+        af = base_af
     run(
         [
             "ffmpeg",
@@ -63,7 +134,7 @@ def normalize_audio(src: Path, dst: Path) -> float:
             "-ar",
             "16000",
             "-af",
-            "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11",
+            af,
             "-c:a",
             "flac",
             str(dst),

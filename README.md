@@ -4,7 +4,7 @@ A personal Czech lecture recorder and note-taking pipeline.
 
 Record a lecture on an Android phone with the screen off, upload it to a homelab LXC over Tailscale, transcribe it with **Groq Whisper**, generate notes in your own style with **DeepSeek via OpenCode Go**, and read the notes/transcript by teacher and subject in the web UI or app.
 
-**Status:** planning v0.3.9 — Phase 0 complete; quality-first multi-pass notes pipeline.  
+**Status:** planning v0.4.0 — Phase 0 complete (pure notes in year/theme docs, web factcheck, loud audio, fast pipeline).  
 **Docs:** [PLAN.md](PLAN.md) · [PROGRESS.md](PROGRESS.md)  
 **Repo:** [SurfyCamp84/action-recorder](https://github.com/SurfyCamp84/action-recorder)
 
@@ -70,8 +70,8 @@ Phone recording (5-min AAC segments)
 | Recording | AAC 16 kHz mono 32 kbps, 5-minute segments; ADTS preferred, M4A fallback |
 | Homelab | Debian 13 LXC, Python 3.12/3.13, FastAPI, SQLite, DB-backed worker, Jinja2 + HTMX + Tailwind |
 | ASR | Groq Whisper large-v3 (free tier, chunked); fallbacks: Cloudflare, ElevenLabs, local Whisper |
-| Notes | DeepSeek V4.1 Flash via OpenCode Go (multi-pass: analysis → draft → quality report → editor; `reasoning_effort=max`) |
-| Documents | JSON → Markdown + HTML + DOCX via styled renderer (Comfortaa, hyphen bullets, wide margins); PDF via LibreOffice with embedded Comfortaa |
+| Notes | DeepSeek V4.1 Flash via OpenCode Go (multi-pass pure notes: analysis → web factcheck → draft → quality report → editor merge; `reasoning_effort=low/high/max`, default `high`) |
+| Documents | Pure notes merged into one big document per year with bigger themes; each theme ends with Shrnutí + one K testu section. Markdown + HTML + DOCX via styled renderer (Comfortaa, hyphen bullets, wide margins); PDF via LibreOffice with embedded Comfortaa |
 | Network | Tailscale + `tailscale serve` HTTPS |
 | Hosting | Proxmox LXC, 2 vCPU / 2 GB RAM + 2 GB swap, no GPU |
 | Installer | One-line Proxmox LXC installer (community-scripts style) with TUI settings for CPU/RAM/swap/disk/network; portable Debian/Ubuntu install script |
@@ -96,7 +96,7 @@ The same install script works on a plain Debian/Ubuntu LXC, VM, or bare metal ho
 
 | Phase | What |
 |---|---|
-| **0. Quality spike** | Plain recorder + Python CLI: Groq → multi-pass quality notes (analysis → draft → quality report → editor → verify) → PDF/HTML/DOCX on the 15-min sample. No app, no web UI. |
+| **0. Quality spike** | Plain recorder + Python CLI: Groq → multi-pass pure notes (analysis → web factcheck → draft → quality report → editor merge) → PDF/HTML/DOCX year document with bigger themes, per-theme summary and one exam section at the end. No app, no web UI. |
 | **1. Server + review UI + installer** | FastAPI, SQLite, worker, upload, chunked Groq, transcript, notes, DOCX, review queue, TUI one-line Proxmox installer (CPU/RAM/swap/disk settings), portable Debian/Ubuntu install. |
 | **2. Android recorder** | FGS recording, 5-min segments, upload queue, library/status. |
 | **3. Style + exam flags** | Style guide/template, keyterms, map-reduce notes, verified flags, teacher/subject metadata. |

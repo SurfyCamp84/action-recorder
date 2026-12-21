@@ -16,6 +16,7 @@ from common import (
     cut_chunk,
     die,
     fmt_ts,
+    integrated_lufs,
     normalize_audio,
     probe_duration,
     read_json,
@@ -149,8 +150,14 @@ def transcribe_file(
 
     t0 = time.perf_counter()
     print(f"normalizing {audio.name} ...")
+    source_lufs = integrated_lufs(audio)
     duration = normalize_audio(audio, normalized)
-    print(f"  duration {duration:.1f}s ({fmt_ts(duration)}), 16 kHz mono FLAC")
+    normalized_lufs = integrated_lufs(normalized)
+    print(
+        f"  duration {duration:.1f}s ({fmt_ts(duration)}), 16 kHz mono FLAC, "
+        f"loudness {source_lufs if source_lufs is not None else '?'} → "
+        f"{normalized_lufs if normalized_lufs is not None else '?'} LUFS"
+    )
 
     chunks = choose_chunks(normalized, duration, target=target_chunk)
     print(f"  {len(chunks)} chunk(s), target ~{target_chunk:.0f}s")
@@ -204,6 +211,8 @@ def transcribe_file(
         "source": str(audio),
         "duration": round(duration, 3),
         "language": language,
+        "source_lufs": source_lufs,
+        "normalized_lufs": normalized_lufs,
         "model": GROQ_MODEL,
         "prompt": prompt,
         "chunks": chunk_records,
