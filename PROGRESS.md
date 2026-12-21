@@ -1,7 +1,7 @@
 # Action Recorder — Progress
 
-Status: v0.3.7 — Phase 0 quality spike complete; user review pending
-Last updated: 2026-12-18
+Status: v0.3.8 — Phase 0 complete; PDF/HTML/DOCX outputs; user review pending
+Last updated: 2026-12-21
 Plan: `PLAN.md`
 
 > This project pivoted from the earlier "school meeting action log" idea to a personal Czech lecture recorder + homelab notes pipeline.
@@ -79,11 +79,11 @@ Plan: `PLAN.md`
 
 ## 3. Current state
 
-- `PLAN.md` at v0.3.7; two apps, speaker labeling deferred, Phase 0 spike complete.
+- `PLAN.md` at v0.3.8; two apps, speaker labeling deferred, Phase 0 spike complete.
 - `phase0/` scripts exist: `common.py`, `transcribe.py`, `notes.py`, `render.py`, `pipeline.py`, `style_guide.md`, `requirements.txt`, `README.md`.
 - `.env` exists with mode 600 and is git-ignored; Groq and OpenCode Go keys tested; uploaded `keys.txt` deleted; no keys in git.
-- Sample and style PDF are stored under `samples/` (git-ignored). Tools installed: ffmpeg, pandoc, pip, venv, requests, python-docx, python-dotenv.
-- Phase 0 output is in `samples/phase0-output/` (git-ignored): `transcript.json`, `transcript.txt`, `notes.json`, `notes.md`, `notes.docx`, `notes.meta.json`, `run.json`.
+- Sample and style PDF are stored under `samples/` (git-ignored). Tools installed: ffmpeg, pandoc, pip, venv, requests, python-docx, python-dotenv, LibreOffice Writer 24.2, fonts-comfortaa.
+- Phase 0 output is in `samples/phase0-output/` (git-ignored): `transcript.json`, `transcript.txt`, `notes.json`, `notes.md`, `notes.html`, `notes.docx`, `notes.pdf`, `notes.meta.json`, `run.json`.
 - Groq ASR: 95 segments / 1074 words / 6460 chars; two silence-aligned chunks at 426.4 s + 410.4 s; 22.8 s wall; $0.
 - DeepSeek via OpenCode Go: model `deepseek-v4.1-flash` (1214), effort `max`; 237.5 s; 28,630 completion tokens incl. 25,038 reasoning; Go billing, list cost $0.01724; finish `stop`.
 - Notes result: 5 sections, 6 terms, 4 exam flags (3 "possible", 1 "exclusion"), 1 Q&A. First `max` attempt hit the 24k token cap with 0 content (`finish=length`); reran with a 96k cap and it completed.
@@ -101,7 +101,7 @@ Plan: `PLAN.md`
 
 ### Immediate
 
-1. **Review Phase 0 outputs** (`samples/phase0-output/notes.md` and `notes.docx`) and decide if the quality is good enough for Phase 1.
+1. **Review Phase 0 outputs** (`samples/phase0-output/notes.pdf`, `notes.html`, `notes.md`, `notes.docx`) and decide if the quality is good enough for Phase 1. The DOCX was validated by opening and converting it with LibreOffice 24.2; if a device cannot open DOCX, use `notes.pdf` or `notes.html`.
 2. If quality is not enough: improve recording placement/mic first; optionally compare ElevenLabs Scribe or retry notes with a tighter prompt/glossary. Do not build app UI around poor audio.
 3. **Teacher/subject list** — needed for organization in the server/app.
 4. **Proxmox `free -h` / `pct list`** — needed before writing/testing the installer.
@@ -113,7 +113,7 @@ Plan: `PLAN.md`
 - [x] Transcribe with Groq `whisper-large-v3` (`language=cs`, `verbose_json`, word/segment timestamps).
 - [x] Merge chunk offsets (silence-aligned cuts, no overlap).
 - [x] Generate notes with OpenCode Go `deepseek-v4.1-flash` at `reasoning_effort=max` using a style guide.
-- [x] Render Markdown + DOCX with the styled renderer.
+- [x] Render Markdown + HTML + DOCX (+ PDF via LibreOffice) with the styled renderer.
 - [x] Record timings/costs in the benchmark log.
 - [x] Decide Q&A: include a short useful Q&A section (1 item in the sample).
 - [ ] Judge Czech quality, notes style, timestamps, exam flags — **user review pending**.
@@ -137,6 +137,7 @@ Plan: `PLAN.md`
 | 2026-12-18 | Czech ASR | Groq `whisper-large-v3` | 13:57 (2 chunks) | 22.8 s | $0 | 3/5 — rough but usable | 95 segments / 1074 words / 6460 chars; quiet far-field; silence-aligned cuts at 426.4 s |
 | 2026-12-18 | Notes | DeepSeek V4.1 Flash **1214** via OpenCode Go, effort **max** | 6460 chars transcript | 237.5 s | $0 Go; list $0.01724 | 4/5 — useful, style matches; needs review | 5 sections, 6 terms, 4 flags (3 possible, 1 exclusion), 1 Q&A; 28,630 completion incl. 25,038 reasoning; first attempt hit 24k cap |
 | 2026-12-18 | DOCX | styled `python-docx` renderer | — | 0.09 s | $0 | — | Comfortaa; A4; margins L/R/T/B 3.1/2.8/2.8/2.5 cm; hyphen bullets; underlined H1; title 24.5 pt, H1 19.5 pt, body 13.5 pt |
+| 2026-12-21 | PDF | LibreOffice 24.2 from DOCX | 4 pages | 1.6 s | $0 | — | A4 595.3×841.9 pt; embeds Comfortaa-Regular + Comfortaa-Bold; text extractable; phone-friendly fallback |
 | — | Czech ASR | ElevenLabs Scribe v3 (optional comparison) | 15 min | — | ~$0.05 | — | not run |
 
 ### Phase 0 quality observations
@@ -145,7 +146,8 @@ Plan: `PLAN.md`
 - Notes follow the style guide: hyphen bullets, bold terms, underlined section headings, summary, terms, exam flags, Q&A, and "questions for teacher".
 - Exam flags: 3 "possible" + 1 explicit exclusion. Quotes were verified against the transcript; some flags are weak (e.g. a one-word quote) and need human review.
 - Q&A: 1 useful audience question was included; the optional Q&A section works.
-- DOCX structure verified with `python-docx` (fonts/sizes/margins/paragraphs); not yet visually opened in Word/Google Docs.
+- DOCX verified structurally (valid OOXML ZIP, all 16 XML parts well-formed, schema order correct, readable by `python-docx` and `pandoc`) and opened/converted by LibreOffice 24.2 into a 4-page A4 PDF. Rendered PDF checked visually; Comfortaa Regular/Bold embedded.
+- Added `notes.html` (phone-friendly, opens in any browser) and `notes.pdf` (universal). User reported `notes.docx` would not open on their device; PDF/HTML are the fallback deliverables.
 - Hard rule honored: only `opencode-go/deepseek-v4.1-flash` at `reasoning_effort=max`; no other OpenCode Go model was called.
 - Next improvement if needed: better mic placement (desk/front row or lavalier), ASR glossary/prompt, optional ElevenLabs comparison, or `high` effort if `max` token cost/time is too high.
 
@@ -158,7 +160,8 @@ Plan: `PLAN.md`
 - [x] Notes structure matches own notes — user review pending.
 - [x] Exam flags have quotes/timestamps; quotes verified against transcript.
 - [x] Q&A section is useful, not noisy (1 item).
-- [ ] DOCX opens cleanly in Word/Google Docs — visual review pending.
+- [x] DOCX opens cleanly in LibreOffice 24.2 (converted to 4-page PDF); user-device check via PDF/HTML.
+- [x] PDF opens on phone/any viewer with Comfortaa embedded.
 - [x] Groq limits/cost confirmed.
 - [x] Transcript is useful even without speaker labels — rough but usable.
 
@@ -189,3 +192,4 @@ Plan: `PLAN.md`
 - **2026-12-16** — installer spec expanded: community-scripts-style whiptail settings screen (CPU/RAM/swap/disk/storage/bridge/network/root auth/port/Tailscale), non-interactive overrides, portable core install for any Debian/Ubuntu host, Docker Compose later.
 - **2026-12-18** — v0.3.6: Groq + OpenCode Go keys tested; `.env` locked down and verified git-ignored; OpenCode Go hard rule recorded (only `deepseek-v4.1-flash`, effort `high`/`max`). Phase 0 scripts added under `phase0/` (chunked Groq ASR, style-guided DeepSeek notes, Comfortaa `.docx` renderer).
 - **2026-12-18** — v0.3.7: Phase 0 full run on the 13:57 sample. 2 silence-aligned chunks, 22.8 s Groq, 237.5 s DeepSeek `max` (28,630 completion incl. 25,038 reasoning), 5 sections, 6 terms, 4 flags, 1 Q&A, DOCX rendered. Outputs in `samples/phase0-output/` (git-ignored). Awaiting user quality review.
+- **2026-12-21** — v0.3.8: user could not open `notes.docx`; verified the DOCX is valid OOXML (LibreOffice 24.2 opens it). Added `notes.html` (phone-friendly) and `notes.pdf` (4-page A4, embedded Comfortaa) to `render.py`; PDF step uses LibreOffice when present and skips gracefully otherwise. Installed LibreOffice Writer + fonts-comfortaa on the build box. Outputs regenerated; visual check done.

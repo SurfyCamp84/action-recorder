@@ -41,9 +41,13 @@ notes.json
 notes.meta.json
 notes.raw.json
 notes.md
+notes.html
 notes.docx
+notes.pdf
 run.json
 ```
+
+`notes.pdf` is produced with LibreOffice (`soffice --headless`) when it is installed; if it is missing, the PDF step is skipped and Markdown/HTML/DOCX are still written. The PDF embeds Comfortaa, so it looks the same on a phone with no fonts installed.
 
 ## Individual stages
 
@@ -54,9 +58,11 @@ run.json
 # Notes only (reads transcript.json, writes notes.json + meta)
 .venv/bin/python phase0/notes.py samples/phase0-output/transcript.json --effort max
 
-# Render Markdown + DOCX from notes.json
+# Render Markdown + HTML + DOCX + PDF from notes.json
 .venv/bin/python phase0/render.py samples/phase0-output/notes.json
 ```
+
+Pass `--no-pdf` to skip the LibreOffice step. The DOCX is a standard OOXML file (validated by opening it in LibreOffice 24.2 and converting it to PDF); `notes.html` opens in any browser and is phone-friendly.
 
 `transcribe.py` caches each chunk response in `chunks/` by chunk hash, so re-runs do not re-spend Groq quota. `notes.py` caches `notes.json` + `notes.meta.json`; use `--force` to regenerate.
 

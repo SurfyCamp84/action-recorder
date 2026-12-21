@@ -1,7 +1,7 @@
 # Action Recorder — Plan
 
-Status: v0.3.7 — two apps, speaker labeling deferred, Phase 0 quality spike complete
-Last updated: 2026-12-18
+Status: v0.3.8 — two apps, speaker labeling deferred, Phase 0 complete (DOCX/HTML/PDF)
+Last updated: 2026-12-21
 Owner: personal project
 Project folder: `/root/projects/Action Recorder - (school-meeting note taking recorder app)`
 
@@ -106,7 +106,7 @@ If we add it later, the cheapest path is **ElevenLabs Scribe v3** (ASR + diariza
 │ ffmpeg → 16 kHz mono FLAC                                   │
 │ Groq Whisper large-v3 → chunked transcript with timestamps  │
 │ OpenCode Go DeepSeek → notes JSON                           │
-│ styled renderer → DOCX (python-docx)                         │
+│ styled renderer → DOCX/HTML/PDF                              │
 │ optional Gmail SMTP + ntfy                                  │
 │                                                             │
 │ storage: /var/lib/lecture-notes/{teacher}/{subject}/{date}/ │
@@ -212,7 +212,7 @@ No diarization in this flow. Student questions are handled by the prompt:
 | Audio | ffmpeg |
 | ASR | Groq Whisper large-v3 (cloud); adapters for Cloudflare/ElevenLabs/local |
 | Notes | OpenCode Go API (DeepSeek V4.1 Flash) |
-| Documents | Markdown + JSON → DOCX via styled `python-docx` renderer (Comfortaa/hyphen bullets); pandoc available for generic DOCX; PDF later |
+| Documents | JSON → Markdown + HTML + DOCX via styled `python-docx` renderer (Comfortaa/hyphen bullets); PDF via LibreOffice when present (Comfortaa embedded); pandoc available for generic DOCX |
 | Email | Optional Gmail SMTP app password |
 | Notifications | Optional ntfy |
 | Network | Tailscale TUN + `tailscale serve --bg http://127.0.0.1:8000` |
@@ -360,8 +360,8 @@ This keeps the middle of the lecture from disappearing and makes grounding possi
 
 ### Rendering
 
-- JSON → Markdown with a deterministic template, and DOCX via a styled `python-docx` renderer that matches Comfortaa, hyphen bullets, tab stops/indents, margins and underlined headings. Pandoc + `reference.docx` stays available for generic DOCX exports.
-- Optional PDF later via Typst.
+- JSON → Markdown with a deterministic template, plus a phone-friendly HTML page, and DOCX via a styled `python-docx` renderer that matches Comfortaa, hyphen bullets, tab stops/indents, margins and underlined headings. Pandoc + `reference.docx` stays available for generic DOCX exports.
+- PDF via LibreOffice (`soffice --headless`) when installed, with Comfortaa embedded so it opens identically on phones/any viewer; skipped gracefully if LibreOffice is absent. Typst remains an option if a lighter PDF path is wanted later.
 - Store prompt/model/version hashes for reproducibility.
 
 ---

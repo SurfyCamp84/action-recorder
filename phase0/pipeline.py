@@ -58,7 +58,7 @@ def main() -> None:
 
     print("\n=== Phase 0: render ===")
     t2 = time.perf_counter()
-    md_path, docx_path = render_notes(out_dir / "notes.json", out_dir)
+    md_path, docx_path, html_path, pdf_path = render_notes(out_dir / "notes.json", out_dir)
     t_render = time.perf_counter() - t2
 
     meta_path = out_dir / "notes.meta.json"
@@ -93,6 +93,8 @@ def main() -> None:
             "notes_json": str(out_dir / "notes.json"),
             "notes_md": str(md_path),
             "notes_docx": str(docx_path),
+            "notes_html": str(html_path),
+            "notes_pdf": str(pdf_path) if pdf_path else None,
         },
     }
     write_json(out_dir / "run.json", run)
@@ -100,7 +102,10 @@ def main() -> None:
     print(f"transcribe {t_transcribe:.1f}s | notes {t_notes:.1f}s | render {t_render:.1f}s | total {run['total_elapsed']:.1f}s")
     print(f"transcript: {out_dir / 'transcript.txt'}")
     print(f"notes:      {md_path}")
+    print(f"html:       {html_path}")
     print(f"docx:       {docx_path}")
+    if pdf_path:
+        print(f"pdf:        {pdf_path}")
     print(f"meta:       {out_dir / 'run.json'}")
 
 
