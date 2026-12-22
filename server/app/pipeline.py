@@ -54,25 +54,19 @@ def concat_audio(segment_paths: list[Path], work_dir: Path) -> Path:
     if len(segment_paths) == 1:
         return segment_paths[0]
     work_dir.mkdir(parents=True, exist_ok=True)
-    list_path = work_dir / "concat.txt"
-    lines = []
-    for p in segment_paths:
-        escaped = str(p.resolve()).replace("'", "'\\''")
-        lines.append(f"file '{escaped}'")
-    list_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     out_path = work_dir / "lecture-source.m4a"
-    cmd = [
-        "ffmpeg",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-y",
-        "-f",
-        "concat",
-        "-safe",
-        "0",
-        "-i",
-        str(list_path),
+    # Decode every segment independently (ADTS/M4A, possibly mixed sample rates) and
+    # concatenate PCM via filter_complex, then encode once. More robust than concat demuxer.
+    cmd: list[str] = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
+    for p in segment_paths:
+        cmd += ["-i", str(p)]
+    n = len(segment_paths)
+    filter_complex = "".join(f"[{i}:a:0]" for i in range(n)) + f"concat=n={n}:v=0:a=1[outa]"
+    cmd += [
+        "-filter_complex",
+        filter_complex,
+        "-map",
+        "[outa]",
         "-vn",
         "-ac",
         "1",
@@ -98,7 +92,7 @@ def transcribe_lecture(lecture: Lecture, segment_paths: list[Path], work_dir: Pa
         work_dir,
         language="cs",
         prompt=p0transcribe.DEFAULT_PROMPT,
-        force=True,
+        force=False,
     )
     return transcript
 
@@ -486,8 +480,11 @@ def link_lecture_theme(session: Session, lecture: Lecture, theme: Theme) -> None
     if existing_link is None:
         max_order = session.scalar(select(func.max(ThemeLecture.order)).where(ThemeLecture.theme_id == theme.id)) or 0
         session.add(ThemeLecture(theme_id=theme.id, lecture_id=lecture.id, order=int(max_order) + 1))
-    lecture.theme_id = theme.id
-    lecture.theme = theme
+    # Do not overwrite a theme the user changed while this job was running.
+    session.refresh(lecture, attribute_names=["theme_id"])
+    if lecture.theme_id is None or lecture.theme_id == theme.id:
+        lecture.theme_id = theme.id
+        lecture.theme = theme
     lecture.status = "done"
     lecture.error = ""
     session.flush()

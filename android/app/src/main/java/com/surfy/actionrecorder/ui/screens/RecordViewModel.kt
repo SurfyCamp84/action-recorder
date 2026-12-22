@@ -16,11 +16,13 @@ import com.surfy.actionrecorder.ui.components.hasPermission
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class RecordViewModel(private val container: AppContainer) : ViewModel() {
     private val repo = container.repository
@@ -46,6 +48,8 @@ class RecordViewModel(private val container: AppContainer) : ViewModel() {
     var title by mutableStateOf("")
     var theme by mutableStateOf("")
     var message by mutableStateOf<String?>(null)
+    var starting by mutableStateOf(false)
+        private set
 
     init {
         viewModelScope.launch {
@@ -79,21 +83,38 @@ class RecordViewModel(private val container: AppContainer) : ViewModel() {
             message = "Potvrď souhlas s nahráváním přednášky."
             return
         }
-        if (RecordingStateHolder.state.value.active) return
+        if (starting || RecordingStateHolder.state.value.active || RecordingStateHolder.state.value.stopping) return
         if (!hasPermission(container.appContext, Manifest.permission.RECORD_AUDIO)) {
             message = "Chybí oprávnění k mikrofonu. Povol ho tlačítkem výše."
             return
         }
         val t = title.trim()
         val th = theme.trim()
+        RecordingStateHolder.clearError()
+        starting = true
         viewModelScope.launch {
-            val lecture = repo.createLocalLecture(subject, t, th)
-            title = ""
-            theme = ""
-            RecordingService.start(container.appContext, lecture.id)
-            // Create the lecture on the server right away when possible; offline it is created on first upload.
-            container.applicationScope.launch {
-                runCatching { repo.ensureRemoteLecture(lecture.id) }
+            try {
+                val lecture = repo.createLocalLecture(subject, t, th)
+                title = ""
+                theme = ""
+                try {
+                    RecordingService.start(container.appContext, lecture.id)
+                } catch (e: Exception) {
+                    val msg = "Nepodařilo se spustit nahrávání: ${e.message ?: e.javaClass.simpleName}"
+                    runCatching { repo.markRecordingFailed(lecture.id, msg) }
+                    message = msg
+                    return@launch
+                }
+                // Create the lecture on the server right away when possible; offline it is created on first upload.
+                container.applicationScope.launch {
+                    runCatching { repo.ensureRemoteLecture(lecture.id) }
+                }
+                // Keep Start disabled until the service reports active/error (or a short timeout).
+                withTimeoutOrNull(5000) {
+                    RecordingStateHolder.state.first { it.active || it.error != null || it.stopping }
+                }
+            } finally {
+                starting = false
             }
         }
     }

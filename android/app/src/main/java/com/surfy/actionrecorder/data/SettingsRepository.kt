@@ -19,6 +19,7 @@ data class AppSettings(
     val token: String = "",
     val wifiOnly: Boolean = false,
     val segmentMinutes: Int = 5,
+    val seedYear: Int = 2026,
     val consentAcknowledged: Boolean = false,
     val onboardingDone: Boolean = false
 ) {
@@ -34,6 +35,9 @@ private val Context.settingsDataStore by preferencesDataStore(name = "action_rec
  * in which case we fall back to app-private SharedPreferences so the app stays usable.
  */
 class SecureStore(context: Context) {
+    private val fallbackPrefs: SharedPreferences =
+        context.getSharedPreferences("secure_settings_fallback", Context.MODE_PRIVATE)
+
     private val prefs: SharedPreferences = runCatching {
         val masterKey = MasterKey.Builder(context)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
@@ -45,9 +49,7 @@ class SecureStore(context: Context) {
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
         )
-    }.getOrElse {
-        context.getSharedPreferences("secure_settings_fallback", Context.MODE_PRIVATE)
-    }
+    }.getOrElse { fallbackPrefs }
 
     private val _values = MutableStateFlow(read())
     val values: Flow<Pair<String, String>> = _values
@@ -55,18 +57,38 @@ class SecureStore(context: Context) {
     val serverUrl: String get() = _values.value.first
     val token: String get() = _values.value.second
 
+    private fun readPrefs(p: SharedPreferences): Pair<String, String> =
+        (p.getString(KEY_SERVER_URL, "") ?: "") to (p.getString(KEY_TOKEN, "") ?: "")
+
     private fun read(): Pair<String, String> {
-        val url = runCatching { prefs.getString(KEY_SERVER_URL, "") ?: "" }.getOrDefault("")
-        val token = runCatching { prefs.getString(KEY_TOKEN, "") ?: "" }.getOrDefault("")
-        return url to token
+        val primary = runCatching { readPrefs(prefs) }.getOrNull()
+        if (primary != null && (primary.first.isNotBlank() || primary.second.isNotBlank())) return primary
+        val fallback = runCatching { readPrefs(fallbackPrefs) }.getOrNull()
+        if (fallback != null && (fallback.first.isNotBlank() || fallback.second.isNotBlank())) return fallback
+        return primary ?: ("" to "")
     }
 
-    fun save(serverUrl: String, token: String) {
-        prefs.edit()
-            .putString(KEY_SERVER_URL, serverUrl)
-            .putString(KEY_TOKEN, token)
-            .apply()
+    /** Returns false only when neither encrypted nor fallback storage could be written. */
+    fun save(serverUrl: String, token: String): Boolean {
+        val ok = runCatching {
+            prefs.edit()
+                .putString(KEY_SERVER_URL, serverUrl)
+                .putString(KEY_TOKEN, token)
+                .apply()
+        }.isSuccess
+        if (!ok) {
+            // Keystore key was invalidated (OS update/restore): migrate to app-private prefs.
+            runCatching { prefs.edit().clear().apply() }
+            val fallbackOk = runCatching {
+                fallbackPrefs.edit()
+                    .putString(KEY_SERVER_URL, serverUrl)
+                    .putString(KEY_TOKEN, token)
+                    .apply()
+            }.isSuccess
+            if (!fallbackOk) return false
+        }
         _values.value = serverUrl to token
+        return true
     }
 
     private companion object {
@@ -82,6 +104,7 @@ class SettingsRepository(context: Context) {
     private object Keys {
         val WIFI_ONLY = booleanPreferencesKey("wifi_only")
         val SEGMENT_MINUTES = intPreferencesKey("segment_minutes")
+        val SEED_YEAR = intPreferencesKey("seed_year")
         val CONSENT_ACK = booleanPreferencesKey("consent_acknowledged")
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
     }
@@ -92,6 +115,7 @@ class SettingsRepository(context: Context) {
             token = secure.second,
             wifiOnly = prefs[Keys.WIFI_ONLY] ?: false,
             segmentMinutes = (prefs[Keys.SEGMENT_MINUTES] ?: 5).coerceIn(1, 30),
+            seedYear = (prefs[Keys.SEED_YEAR] ?: 2026).coerceIn(2000, 2100),
             consentAcknowledged = prefs[Keys.CONSENT_ACK] ?: false,
             onboardingDone = prefs[Keys.ONBOARDING_DONE] ?: false
         )
@@ -107,9 +131,8 @@ class SettingsRepository(context: Context) {
     suspend fun isWifiOnly(): Boolean =
         appContext.settingsDataStore.data.map { it[Keys.WIFI_ONLY] ?: false }.first()
 
-    suspend fun saveServer(serverUrl: String, token: String) {
+    suspend fun saveServer(serverUrl: String, token: String): Boolean =
         secureStore.save(normalizeServerUrl(serverUrl), token.trim())
-    }
 
     suspend fun setWifiOnly(enabled: Boolean) {
         appContext.settingsDataStore.edit { it[Keys.WIFI_ONLY] = enabled }
@@ -117,6 +140,10 @@ class SettingsRepository(context: Context) {
 
     suspend fun setSegmentMinutes(minutes: Int) {
         appContext.settingsDataStore.edit { it[Keys.SEGMENT_MINUTES] = minutes.coerceIn(1, 30) }
+    }
+
+    suspend fun setSeedYear(year: Int) {
+        appContext.settingsDataStore.edit { it[Keys.SEED_YEAR] = year.coerceIn(2000, 2100) }
     }
 
     suspend fun setConsentAcknowledged(acknowledged: Boolean) {
@@ -134,7 +161,9 @@ class SettingsRepository(context: Context) {
             if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
                 url = "https://$url"
             }
-            return url.trimEnd('/')
+            url = url.trimEnd('/')
+            if (url.endsWith("/api", ignoreCase = true)) url = url.dropLast(4).trimEnd('/')
+            return url
         }
     }
 }

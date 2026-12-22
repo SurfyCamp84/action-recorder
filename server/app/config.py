@@ -12,8 +12,13 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def _load_env() -> None:
     for candidate in (Path("/etc/lecture-notes.env"), ROOT / ".env"):
-        if candidate.exists():
-            load_dotenv(candidate, override=False)
+        try:
+            if candidate.exists():
+                load_dotenv(candidate, override=False)
+        except OSError:
+            # e.g. /etc/lecture-notes.env is 0600 root:root while systemd already injected
+            # the same variables via EnvironmentFile for the service user.
+            continue
 
 
 _load_env()

@@ -64,10 +64,13 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         val url = SettingsRepository.normalizeServerUrl(serverUrlInput)
         serverUrlInput = url
         viewModelScope.launch {
-            settingsRepo.saveServer(url, tokenInput)
+            if (!settingsRepo.saveServer(url, tokenInput)) {
+                message = "Nastavení se nepodařilo uložit."
+                return@launch
+            }
             tokenInput = settingsRepo.token()
             message = "Nastavení uloženo"
-            repo.reschedulePendingUploads()
+            repo.reschedulePendingUploads(includeFailed = true)
             if (settingsRepo.isConfigured()) {
                 repo.refreshSubjects()
                 repo.refreshLectures()
@@ -79,13 +82,19 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         val url = SettingsRepository.normalizeServerUrl(serverUrlInput)
         serverUrlInput = url
         viewModelScope.launch {
-            settingsRepo.saveServer(url, tokenInput)
             health = HealthUi.Testing
-            when (val res = container.api.health()) {
+            // Test the values currently in the fields without persisting them first.
+            when (val res = container.api.testConnection(url, tokenInput)) {
                 is ApiResult.Ok -> {
+                    val info = res.value
+                    info.seedYear?.let { settingsRepo.setSeedYear(it) }
+                    val extras = buildList {
+                        info.subjectCount?.let { add("předmětů: $it") }
+                        info.seedYear?.let { add("rok: $it") }
+                    }.joinToString(", ")
                     health = HealthUi.Result(
                         ok = true,
-                        message = "Server odpovídá (status: ${res.value.status}, ${res.value.latencyMs} ms)"
+                        message = "Server odpovídá (${info.latencyMs} ms${if (extras.isNotBlank()) ", $extras" else ""})"
                     )
                     if (settingsRepo.isConfigured()) {
                         repo.refreshSubjects()
@@ -117,7 +126,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     fun syncNow() {
         viewModelScope.launch {
-            repo.enqueuePendingUploads()
+            repo.enqueuePendingUploads(includeFailed = true)
             message = "Odesílání naplánováno"
         }
     }

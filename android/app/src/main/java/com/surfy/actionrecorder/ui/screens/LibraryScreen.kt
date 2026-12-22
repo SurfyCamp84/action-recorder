@@ -273,7 +273,7 @@ private fun LectureCard(
                 (!lecture.error.isNullOrBlank() || (stats?.failed ?: 0) > 0 || lecture.status == "error")
             if (showRetry) {
                 TextButton(onClick = onRetry, modifier = Modifier.padding(top = 0.dp)) {
-                    Text("Zkusit odeslání znovu")
+                    Text(if (lecture.completeSent) "Znovu zpracovat" else "Zkusit odeslání znovu")
                 }
             }
         }

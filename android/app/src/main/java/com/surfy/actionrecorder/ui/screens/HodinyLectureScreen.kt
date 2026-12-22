@@ -54,6 +54,7 @@ fun hodinySiblings(all: List<LectureEntity>, current: LectureEntity?): Pair<Lect
         .filter {
             it.serverId != null &&
                 (it.remote || it.completeSent) &&
+                Formats.isDoneStatus(it.status) &&
                 it.subjectName.trim().equals(subjectKey, ignoreCase = true)
         }
         .sortedBy { Formats.parseIsoMillis(it.recordedAt) ?: it.createdAt }

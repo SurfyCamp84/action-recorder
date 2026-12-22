@@ -19,6 +19,7 @@ import html
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from docx import Document
@@ -37,7 +38,8 @@ H2_PT = 14.0
 
 def _clean_inline(text) -> str:
     s = str(text or "").strip()
-    if s.count("**") > 2 or s.count("**") % 2:
+    # Keep balanced bold markers (including multiple pairs per bullet); strip only unbalanced ones.
+    if s.count("**") % 2:
         s = s.replace("**", "")
     return s
 
@@ -372,22 +374,23 @@ def docx_to_pdf(docx_path: Path, pdf_path: Path | None = None, timeout: int = 18
         print("LibreOffice not found; skipping PDF (DOCX and HTML still written)")
         return None
     out_dir = docx_path.parent
-    cmd = [
-        exe,
-        "-env:UserInstallation=file:///tmp/lo-profile-action-recorder",
-        "--headless",
-        "--norestore",
-        "--convert-to",
-        "pdf",
-        "--outdir",
-        str(out_dir),
-        str(docx_path),
-    ]
-    try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        print("LibreOffice PDF conversion timed out; skipping PDF")
-        return None
+    with tempfile.TemporaryDirectory(prefix="lo-profile-") as profile_dir:
+        cmd = [
+            exe,
+            f"-env:UserInstallation={Path(profile_dir).resolve().as_uri()}",
+            "--headless",
+            "--norestore",
+            "--convert-to",
+            "pdf",
+            "--outdir",
+            str(out_dir),
+            str(docx_path),
+        ]
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            print("LibreOffice PDF conversion timed out; skipping PDF")
+            return None
     produced = out_dir / (docx_path.stem + ".pdf")
     if p.returncode != 0 or not produced.exists():
         print(f"LibreOffice PDF conversion failed ({p.returncode}): {p.stderr[-300:]}")
@@ -419,6 +422,11 @@ def render_notes(
     html_path.write_text(build_html(doc), encoding="utf-8")
     build_docx(doc, docx_path)
     pdf_path = docx_to_pdf(docx_path, out_dir / pdf_name) if make_pdf else None
+    if make_pdf and pdf_path is None:
+        # Never leave a stale PDF from a previous render when LibreOffice is missing/failed.
+        stale_pdf = out_dir / pdf_name
+        if stale_pdf.exists():
+            stale_pdf.unlink()
     written = [str(md_path), str(html_path), str(docx_path)]
     if pdf_path:
         written.append(str(pdf_path))

@@ -4,14 +4,14 @@ FastAPI + SQLite + DB-backed worker + Jinja2 web UI. Receives lecture audio from
 
 ## What it does
 
-- **REST API** (`/api/*`, Bearer device token): create lectures by subject, upload 5-minute audio segments idempotently, complete/reprocess, fetch transcripts, per-lecture pure notes, yearly subject documents, theme versions/rollback, jobs, subjects/teachers.
+- **REST API** (`/api/*`, Bearer device token): create lectures by subject idempotently (`Idempotency-Key`), upload 5-minute audio segments idempotently, complete/reprocess (idempotent), fetch transcripts, per-lecture pure notes, yearly subject documents, theme versions/rollback, jobs, subjects/teachers. `/api/health` returns HTTP 503 with `status=degraded` when the DB is down.
 - **Worker** (`app.worker`): claims queued jobs from SQLite (`jobs` table), concatenates segments, normalizes audio (two-pass loudnorm ≈ −14 LUFS), transcribes (Groq Whisper large-v3, silence chunking), auto-suggests a bigger theme if needed, runs the Phase 0 multi-pass notes pipeline (analysis map-reduce for long lectures → web factcheck → compose → quality report → editor merge), stores finalized per-lecture notes + theme version, renders Markdown/HTML/DOCX/PDF on the homelab filesystem.
 - **Web UI** (`/login`, session cookie + CSRF):
   - Review queue (lectures needing attention, recent lectures/jobs)
-  - Lecture detail (audio player, transcript, pure lecture notes, internal exam cues, reprocess, theme edit)
+  - Lecture detail (audio player, transcript, pure lecture notes, internal exam cues, reprocess, theme edit, auto-refresh while processing, session-authenticated `notes.docx` download)
   - **Výpisky** — yearly subject documents by bigger theme; each theme ends with `Shrnutí` and one `K testu` section (`bude` / `nebude u testu`)
   - **Hodiny** — per-subject chronological lecture list; opens only that lecture's pure notes (no exam/test, no summary, no merged content) with previous/next lecture navigation
-  - Subjects, style samples, jobs, settings + device token management
+  - Subjects, style samples, jobs, settings + device token management + admin password change
 - **Storage** (filesystem source of truth under `LECTURE_NOTES_DATA_DIR`, default `/var/lib/lecture-notes`):
   - `documents/{year}/{subject_slug}/year.json` + `year.md/html/docx/pdf`
   - `documents/{year}/{subject_slug}/themes/{theme_slug}/current.json` + `current.*` + `versions/vN.json`
@@ -31,7 +31,7 @@ PYTHONPATH=. ../.venv/bin/pytest -q
 
 On Windows (PowerShell): `.venv\Scripts\python.exe -m pip install -r server\requirements.txt`, then from `server/`: `$env:PYTHONPATH='.'; ..\.venv\Scripts\python.exe -m pytest -q`.
 
-Tests use a mocked pipeline and need no API keys. They pass with or without LibreOffice: DOCX/MD/HTML downloads are always asserted, and the PDF download test expects 200 when `soffice`/`libreoffice` is on PATH and the documented graceful 404 otherwise.
+Tests use a mocked pipeline and need no API keys: **20 tests** covering API auth/upload/create/complete idempotency, worker processing, theme versions/restore, reprocess/theme move (including deleting an emptied theme), Hodiny pure notes/previous link, settings password change, health 503, unreadable env handling, mixed ADTS/M4A audio concat, silent-audio loudnorm and render bold. They pass with or without LibreOffice: DOCX/MD/HTML downloads are always asserted, and the PDF download test expects 200 when `soffice`/`libreoffice` is on PATH and the documented graceful 404 otherwise.
 
 Run the app locally:
 
@@ -71,6 +71,7 @@ Loaded from `/etc/lecture-notes.env` (if present) then repo `.env`; real env win
 | `LECTURE_NOTES_DB_URL` | optional SQLAlchemy URL override |
 | `LECTURE_NOTES_SECRET_KEY` | signing key for session cookies |
 | `LECTURE_NOTES_ADMIN_USER` / `LECTURE_NOTES_ADMIN_PASSWORD` | initial admin credentials |
+| `LECTURE_NOTES_SEED_YEAR` | year seeded for subjects (default 2026) |
 | `GROQ_API_KEY` | Groq Whisper |
 | `OPENCODE_API_KEY`, `OPENCODE_BASE_URL`, `OPENCODE_MODEL=deepseek-v4.1-flash`, `OPENCODE_REASONING_EFFORT=high` | notes model (hard rule: only deepseek-v4.1-flash) |
 | `AUDIO_TARGET_LUFS` | loudnorm target (default `-14`) |
@@ -96,7 +97,7 @@ curl -H "Authorization: Bearer $TOKEN" $BASE/api/lectures/<lecture_id>/notes
 curl -H "Authorization: Bearer $TOKEN" "$BASE/api/documents?year=2026"
 ```
 
-Endpoints: `GET /api/health`, `GET /api/subjects`, `POST /api/subjects`, `GET/POST /api/teachers`, `POST /api/lectures`, `PUT /api/lectures/{id}/segments/{index}`, `POST /api/lectures/{id}/complete`, `GET /api/lectures`, `GET /api/lectures/{id}`, `GET /api/lectures/{id}/transcript`, `GET /api/lectures/{id}/notes`, `GET /api/lectures/{id}/notes.docx`, `GET /api/lectures/{id}/audio`, `POST /api/lectures/{id}/reprocess`, `GET /api/documents`, `GET /api/documents/{id}`, `GET /api/documents/{id}/download?format=pdf|docx|md|html`, `GET /api/themes/{id}`, `GET /api/themes/{id}/versions`, `POST /api/themes/{id}/restore`, `GET/POST /api/style-samples`, `GET /api/jobs/{id}`.
+Endpoints: `GET /api/health`, `GET /api/subjects`, `POST /api/subjects`, `GET/POST /api/teachers`, `POST /api/lectures`, `PUT /api/lectures/{id}/segments/{index}`, `POST /api/lectures/{id}/complete`, `GET /api/lectures`, `GET /api/lectures/{id}`, `GET /api/lectures/{id}/transcript`, `GET /api/lectures/{id}/notes`, `GET /api/lectures/{id}/notes.docx`, `GET /api/lectures/{id}/audio` (concatenates all uploaded segments on demand if the worker concat is not ready), `POST /api/lectures/{id}/reprocess`, `GET /api/documents`, `GET /api/documents/{id}`, `GET /api/documents/{id}/download?format=pdf|docx|md|html`, `GET /api/themes/{id}`, `GET /api/themes/{id}/versions`, `POST /api/themes/{id}/restore`, `GET/POST /api/style-samples`, `GET /api/jobs/{id}`.
 
 ## Install
 

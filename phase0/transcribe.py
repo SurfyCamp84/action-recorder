@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import time
 from pathlib import Path
 
@@ -226,6 +227,10 @@ def transcribe_file(
     txt_path = out_dir / "transcript.txt"
     lines = [f"[{fmt_ts(s['start'])}–{fmt_ts(s['end'])}] {s['text']}" for s in all_segments]
     txt_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    # Transcript is cached above; drop bulky normalized audio/chunk files from the lecture work dir.
+    normalized.unlink(missing_ok=True)
+    shutil.rmtree(chunks_dir, ignore_errors=True)
 
     print(f"wrote {transcript_path} and {txt_path}")
     print(f"  total {len(all_segments)} segments, {len(all_words)} words, {len(full_text)} chars, wall {transcript['elapsed']:.1f}s")

@@ -44,11 +44,15 @@ export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64   # or your JDK 17
 
 Output: `app/build/outputs/apk/debug/app-debug.apk`.
 A copy of the built debug APK is placed at `android/ActionRecorder-debug.apk`.
-The copy bundled in this repo is the debug build from 2026-12-22 (36.40 MB,
-SHA-256 `D6FE1F50A513F92D19976568D352B60257A2FD9427F9F2C73EBD4FD14F063DB9`);
+The copy bundled in this repo is the hardened debug build **v1.0.1 (versionCode 2)**
+from 2026-12-22 (38,745,852 bytes / 36.95 MB,
+SHA-256 `c91978537dacc14451c9705c1a5c31b8ee58b35b82470b7b8ea018de9a5bf802`);
 it is signed with the Android debug key and intended for personal sideloading.
-It includes the `AppRepository.kt` seed-subject retry guard (a retryable error
-while subjects are still syncing instead of a permanent failure).
+It includes the seed-subject retry guard plus the v0.8.0 hardening fixes (stop/start
+race guard, FGS start ordering, idempotent lecture creation via server
+`Idempotency-Key`, authenticated connection test, onboarding server/token step,
+UTC timestamp parsing, stale-server-link recovery, failed-upload retry, Hodiny
+filtering to finished lectures, and Keystore fallback handling).
 
 ### Windows / non-ASCII project paths
 
@@ -123,6 +127,9 @@ user.
 - Battery optimization exemption request (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`,
   with fallback to the system battery settings screen)
 - Samsung / One UI "Never sleeping apps" guidance and battery settings shortcut
+- **Server URL + device token step** (can be skipped and set later): Save, plus an
+  authenticated "Otestovat připojení" test (`/api/health` must be `ok` and
+  `/api/subjects` must accept the token) that also reads `seed_year` from the server
 
 ### Record tab
 - **Předmět** picker loaded from `GET /api/subjects`; falls back to the cached list
@@ -192,6 +199,9 @@ user.
   metadata + sections/bullets, no summary/exam) with **DOCX** download/open
   (`GET /api/lectures/{id}/notes.docx`), and **Přepis** (`GET
   /api/lectures/{id}/transcript` — timestamped segments, falls back to full text)
+- Error/retry: a finished-but-server-errored lecture offers **Znovu zpracovat**
+  (`POST /api/lectures/{id}/reprocess`); if the server no longer knows a stale
+  lecture id (404), the app clears the link and re-uploads all segments to recreate it
 - Status polling every 5 s while processing; refreshes notes/transcript when done
 - Downloaded files are written to `cacheDir/downloads/` and opened via FileProvider
   in an external viewer (fallback share sheet)
@@ -211,7 +221,11 @@ user.
   link and per-lecture DOCX download).
 
 ### Settings tab
-- Server URL, device token (password field), save, health test (`GET /api/health`)
+- Server URL, device token (password field), save; **Otestovat připojení** tests the
+  current fields without saving (authenticated `/api/subjects` + `/api/health`,
+  fails on `degraded`), so a wrong token is caught before recording
+- Explicit **Uložit** / **Odeslat vše** retries previously failed segments; URL
+  normalization strips trailing `/` and `/api`
 - Wi-Fi-only uploads, segment length (1 / 2 / 5 / 10 min, default 5)
 - Permission and battery-optimization status rows with action buttons, Samsung
   guidance, link to system battery settings
@@ -292,6 +306,15 @@ client fails fast with a Czech message when the URL/token is missing.
   and packaged but not runtime-tested on a phone. Real-device verification (2-hour
   screen-off, Doze, calls, ADTS support on the Galaxy A52, upload queue) is still
   required.
+- **Hardening pass (v1.0.1):** stop/start race fixed with a `stopping` UI state and
+  save mutex; FGS always calls `startForeground` before early exits; unexpected
+  service destroy marks the lecture interrupted; double-tap Start blocked; retry
+  dead ends fixed (server error → reprocess, zero-segment keeps error); explicit
+  Save/"Odeslat vše" retries failed segments; stale `serverId` 404 resets and
+  re-uploads; server timestamps without offset parsed as UTC; remote `duration=0`
+  no longer overwrites local duration; seed year comes from `/api/health`; Hodiny
+  lists/siblings include only done lectures; document load race fixed; Keystore
+  invalidation falls back to app-private prefs instead of crashing saves.
 - **ADTS fallback**: if a device rejects `AAC_ADTS`, segments become `.m4a`
   (`MPEG_4`). If the process is killed mid-segment, an unfinalized M4A may lack its
   index/moov atom and be unplayable; ADTS is crash-safe. Recovery registers the
@@ -321,8 +344,17 @@ client fails fast with a Czech message when the URL/token is missing.
 
 ## 8. Build environment and result for the bundled APK
 
-- **Built:** 2026-12-22 on the main PC — Windows 11 Pro 10.0.26200, 12 logical
-  cores, 32 GB RAM
+- **Current bundled APK:** **v1.0.1 (versionCode 2)** rebuilt 2026-12-22 on the
+  Ubuntu 24.04 build VM (2 vCPU / 2 GB, JDK 17.0.21.1, Android SDK
+  `/opt/android-sdk` platform 35 / build-tools 35.0.0) with
+  `./gradlew assembleDebug --no-daemon --console=plain --max-workers=1` →
+  `BUILD SUCCESSFUL` in 53s (incremental), no Kotlin errors (deprecation/opt-in
+  warnings only). Size 38,745,852 bytes (36.95 MB), SHA-256
+  `c91978537dacc14451c9705c1a5c31b8ee58b35b82470b7b8ea018de9a5bf802`,
+  package `com.surfy.actionrecorder` 1.0.1 (2), minSdk 29 / targetSdk 35,
+  debug-signed (v2), permissions/launcher verified with `aapt2`/`apksigner`.
+- **Initial v1.0.0 build:** 2026-12-22 on the main PC — Windows 11 Pro
+  10.0.26200, 12 logical cores, 32 GB RAM
 - **JDK:** Eclipse Temurin OpenJDK 17.0.21.1+2
   (`%USERPROFILE%\.jdks\jdk-17.0.21.1+2`)
 - **Android SDK:** `%LOCALAPPDATA%\Android\Sdk` with `platform-tools`,
@@ -339,9 +371,12 @@ client fails fast with a Czech message when the URL/token is missing.
   `ExperimentalCoroutinesApi` opt-in in ViewModels)
 - **APK:** `android/ActionRecorder-debug.apk` (copy of
   `android/app/build/outputs/apk/debug/app-debug.apk`)
-  - Size: 38,164,164 bytes (36.40 MB)
-  - SHA-256: `D6FE1F50A513F92D19976568D352B60257A2FD9427F9F2C73EBD4FD14F063DB9`
-  - Package: `com.surfy.actionrecorder`, versionCode 1, versionName 1.0.0
+  - Initial v1.0.0: 38,164,164 bytes (36.40 MB), SHA-256
+    `D6FE1F50A513F92D19976568D352B60257A2FD9427F9F2C73EBD4FD14F063DB9`,
+    package `com.surfy.actionrecorder`, versionCode 1, versionName 1.0.0
+  - Current v1.0.1: 38,745,852 bytes (36.95 MB), SHA-256
+    `c91978537dacc14451c9705c1a5c31b8ee58b35b82470b7b8ea018de9a5bf802`,
+    versionCode 2, versionName 1.0.1
   - SDK: minSdk 29, targetSdk 35, compileSdk 35
   - Launchable activity: `com.surfy.actionrecorder.ui.MainActivity`
   - Signature: APK Signature Scheme v2, Android Debug certificate

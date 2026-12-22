@@ -16,11 +16,12 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import config, pipeline, security, storage
@@ -48,7 +49,7 @@ from .seed import seed_subjects
 BASE_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 SESSION_COOKIE = "lecture_session"
-APP_VERSION = "0.5.1"
+APP_VERSION = "0.8.0"
 
 
 def _md_bold(text) -> str:
@@ -173,11 +174,67 @@ def _year_doc_json(session: Session, yd: YearDocument) -> dict:
     return pipeline.build_year_doc(session, yd)
 
 
+def _lecture_audio_path(session: Session, lec: Lecture) -> Path:
+    concat = storage.lecture_work_dir(lec.id) / "lecture-source.m4a"
+    if concat.exists():
+        return concat
+    segments = list(
+        session.scalars(
+            select(AudioSegment).where(AudioSegment.lecture_id == lec.id).order_by(AudioSegment.index)
+        ).all()
+    )
+    if not segments:
+        raise HTTPException(status_code=404, detail="audio not found")
+    paths = [storage.data_root() / seg.path for seg in segments]
+    paths = [p for p in paths if p.exists()]
+    if not paths:
+        raise HTTPException(status_code=404, detail="audio not found")
+    if len(paths) == 1:
+        return paths[0]
+    try:
+        return pipeline.concat_audio(paths, storage.lecture_work_dir(lec.id))
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=409, detail="audio is still being prepared") from exc
+
+
 def _latest_job(session: Session, lecture_id: str) -> Job | None:
     return session.scalar(select(Job).where(Job.lecture_id == lecture_id).order_by(Job.id.desc()).limit(1))
 
 
-def _enqueue_lecture(session: Session, lecture: Lecture) -> Job:
+def _runtime_info() -> dict:
+    return {
+        "data_dir": str(config.data_dir()),
+        "db_url": config.db_url(),
+        "model": os.environ.get("OPENCODE_MODEL", pipeline.p0notes.ALLOWED_MODEL),
+        "allowed_model": pipeline.p0notes.ALLOWED_MODEL,
+        "model_ok": os.environ.get("OPENCODE_MODEL", pipeline.p0notes.ALLOWED_MODEL).strip() == pipeline.p0notes.ALLOWED_MODEL,
+        "effort": config.notes_effort(),
+        "seed_year": config.seed_year(),
+        "groq_configured": bool(os.environ.get("GROQ_API_KEY", "").strip()),
+        "opencode_configured": bool(os.environ.get("OPENCODE_API_KEY", "").strip()),
+        "public_url": config.public_url(),
+        "style_path": str(config.style_path()),
+        "version": APP_VERSION,
+        "ffmpeg_available": bool(shutil.which("ffmpeg")),
+        "libreoffice_available": bool(shutil.which("soffice") or shutil.which("libreoffice")),
+        "data_dir_writable": os.access(config.data_dir(), os.W_OK),
+    }
+
+
+def _active_job(session: Session, lecture_id: str) -> Job | None:
+    return session.scalar(
+        select(Job)
+        .where(Job.lecture_id == lecture_id, Job.status.in_(["queued", "running"]))
+        .order_by(Job.id.desc())
+        .limit(1)
+    )
+
+
+def _enqueue_lecture(session: Session, lecture: Lecture, *, idempotent: bool = True) -> Job:
+    if idempotent:
+        active = _active_job(session, lecture.id)
+        if active is not None:
+            return active
     lecture.status = "queued"
     lecture.error = ""
     job = Job(lecture_id=lecture.id, stage="process", status="queued", progress="queued")
@@ -254,17 +311,26 @@ def create_app() -> FastAPI:
     def api_health():
         from .db import ping_db
 
-        return {
-            "status": "ok",
-            "db": ping_db(),
+        db_ok = ping_db()
+        payload = {
+            "status": "ok" if db_ok else "degraded",
+            "db": db_ok,
             "version": APP_VERSION,
-            "model": os.environ.get("OPENCODE_MODEL", "deepseek-v4.1-flash"),
+            "model": pipeline.p0notes.ALLOWED_MODEL,
+            "model_env": os.environ.get("OPENCODE_MODEL", pipeline.p0notes.ALLOWED_MODEL),
             "reasoning_effort": config.notes_effort(),
             "groq_configured": bool(os.environ.get("GROQ_API_KEY", "").strip()),
             "opencode_configured": bool(os.environ.get("OPENCODE_API_KEY", "").strip()),
             "seed_year": config.seed_year(),
             "public_url": config.public_url(),
+            "ffmpeg_available": bool(shutil.which("ffmpeg")),
+            "libreoffice_available": bool(shutil.which("soffice") or shutil.which("libreoffice")),
+            "data_dir_writable": os.access(config.data_dir(), os.W_OK),
         }
+        if not db_ok:
+            payload["error"] = "database unavailable"
+            return JSONResponse(status_code=503, content=payload)
+        return payload
 
     @app.get("/api/subjects")
     def api_subjects(_dev: Device = Depends(require_device), db: Session = Depends(get_db)):
@@ -272,7 +338,17 @@ def create_app() -> FastAPI:
         return {"subjects": [_subject_json(s) for s in subjects]}
 
     @app.post("/api/lectures")
-    def api_create_lecture(body: LectureCreate, _dev: Device = Depends(require_device), db: Session = Depends(get_db)):
+    def api_create_lecture(
+        body: LectureCreate,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        _dev: Device = Depends(require_device),
+        db: Session = Depends(get_db),
+    ):
+        idem = (idempotency_key or "").strip()[:120] or None
+        if idem:
+            existing = db.scalar(select(Lecture).where(Lecture.idempotency_key == idem))
+            if existing is not None:
+                return _lecture_json(db, existing)
         subject = db.get(Subject, body.subject_id)
         if subject is None:
             raise HTTPException(status_code=404, detail="subject not found")
@@ -283,14 +359,24 @@ def create_app() -> FastAPI:
             title=(body.title or "").strip()[:300],
             recorded_at=_parse_dt(body.recorded_at),
             status="created",
+            idempotency_key=idem,
         )
         db.add(lec)
-        db.flush()
-        theme_name = (body.theme or "").strip()
-        if theme_name:
-            theme = pipeline.ensure_theme(db, lec, theme_name[:200])
-            lec.theme_id = theme.id
-        db.commit()
+        try:
+            db.flush()
+            theme_name = (body.theme or "").strip()
+            if theme_name:
+                theme = pipeline.ensure_theme(db, lec, theme_name[:200])
+                lec.theme_id = theme.id
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            if not idem:
+                raise
+            existing = db.scalar(select(Lecture).where(Lecture.idempotency_key == idem))
+            if existing is None:
+                raise
+            return _lecture_json(db, existing)
         db.refresh(lec)
         return _lecture_json(db, lec)
 
@@ -336,6 +422,11 @@ def create_app() -> FastAPI:
                         raise HTTPException(status_code=413, detail="segment too large")
                     hasher.update(chunk)
                     out.write(chunk)
+            if size == 0:
+                raise HTTPException(status_code=400, detail="empty audio segment")
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
         finally:
             await file.close()
         digest = hasher.hexdigest()
@@ -366,7 +457,7 @@ def create_app() -> FastAPI:
             size=size,
         )
         db.add(seg)
-        if lec.status in {"created", "uploading"}:
+        if lec.status in {"created", "uploading", "done"}:
             lec.status = "uploading"
         db.commit()
         return {
@@ -385,6 +476,12 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="lecture not found")
         if not lec.segments:
             raise HTTPException(status_code=400, detail="no audio segments uploaded")
+        active = _active_job(db, lec.id)
+        if active is not None:
+            return {"lecture_id": lec.id, "status": lec.status, "job_id": active.id}
+        if lec.status == "done":
+            latest = _latest_job(db, lec.id)
+            return {"lecture_id": lec.id, "status": "done", "job_id": latest.id if latest else None}
         job = _enqueue_lecture(db, lec)
         return {"lecture_id": lec.id, "status": lec.status, "job_id": job.id}
 
@@ -472,14 +569,8 @@ def create_app() -> FastAPI:
         lec = db.get(Lecture, lecture_id)
         if lec is None:
             raise HTTPException(status_code=404, detail="lecture not found")
-        concat = storage.lecture_work_dir(lecture_id) / "lecture-source.m4a"
-        if concat.exists():
-            return FileResponse(concat, filename=f"lecture-{lecture_id[:8]}.m4a")
-        if lec.segments:
-            p = storage.data_root() / lec.segments[0].path
-            if p.exists():
-                return FileResponse(p)
-        raise HTTPException(status_code=404, detail="audio not found")
+        path = _lecture_audio_path(db, lec)
+        return FileResponse(path, filename=f"lecture-{lecture_id[:8]}{path.suffix}")
 
     @app.post("/api/lectures/{lecture_id}/reprocess")
     def api_reprocess(lecture_id: str, _dev: Device = Depends(require_device), db: Session = Depends(get_db)):
@@ -828,7 +919,12 @@ def create_app() -> FastAPI:
             lec.theme_id = theme.id
             db.commit()
             if lec.segments:
-                _enqueue_lecture(db, lec)
+                active = _active_job(db, lec.id)
+                if active is None:
+                    _enqueue_lecture(db, lec)
+                elif active.status == "running":
+                    # A running job may finish with the old theme; queue a follow-up rebuild.
+                    _enqueue_lecture(db, lec, idempotent=False)
                 return _redirect(f"/lectures/{lecture_id}?msg=Theme updated, reprocess queued")
         return _redirect(f"/lectures/{lecture_id}?msg=Theme updated")
 
@@ -837,14 +933,17 @@ def create_app() -> FastAPI:
         lec = db.get(Lecture, lecture_id)
         if lec is None:
             raise HTTPException(status_code=404, detail="lecture not found")
-        concat = storage.lecture_work_dir(lecture_id) / "lecture-source.m4a"
-        if concat.exists():
-            return FileResponse(concat)
-        if lec.segments:
-            p = storage.data_root() / lec.segments[0].path
-            if p.exists():
-                return FileResponse(p)
-        raise HTTPException(status_code=404, detail="audio not found")
+        return FileResponse(_lecture_audio_path(db, lec))
+
+    @app.get("/lectures/{lecture_id}/notes.docx")
+    def web_notes_docx(request: Request, lecture_id: str, session: dict = Depends(_require_web), db: Session = Depends(get_db)):
+        lec = db.get(Lecture, lecture_id)
+        if lec is None:
+            raise HTTPException(status_code=404, detail="lecture not found")
+        path = storage.lecture_dir(lecture_id) / "notes.docx"
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="notes docx not ready")
+        return FileResponse(path, filename=f"lecture-{lecture_id[:8]}-notes.docx")
 
     @app.get("/documents", response_class=HTMLResponse)
     def documents_page(request: Request, year: int | None = None, session: dict = Depends(_require_web), db: Session = Depends(get_db)):
@@ -940,7 +1039,7 @@ def create_app() -> FastAPI:
                 for l in db.scalars(
                     select(Lecture).where(Lecture.subject_id == selected.id).order_by(Lecture.recorded_at.desc(), Lecture.created_at.desc())
                 ).all()
-                if pipeline.latest_lecture_note(db, l.id) is not None or l.status == "done"
+                if pipeline.latest_lecture_note(db, l.id) is not None
             ]
         counts = {}
         for s in subjects:
@@ -965,11 +1064,12 @@ def create_app() -> FastAPI:
         if note is None:
             return _redirect(f"/hodiny?subject_id={lec.subject_id}")
         # Previous/next lecture in the same subject (chronological)
-        ordered = db.scalars(
+        ordered_all = db.scalars(
             select(Lecture)
             .where(Lecture.subject_id == lec.subject_id)
             .order_by(Lecture.recorded_at.asc(), Lecture.created_at.asc())
         ).all()
+        ordered = [l for l in ordered_all if pipeline.latest_lecture_note(db, l.id) is not None]
         idx = next((i for i, l in enumerate(ordered) if l.id == lec.id), 0)
         prev_lec = ordered[idx - 1] if idx > 0 else None
         next_lec = ordered[idx + 1] if idx + 1 < len(ordered) else None
@@ -1019,18 +1119,7 @@ def create_app() -> FastAPI:
     @app.get("/settings", response_class=HTMLResponse)
     def settings_page(request: Request, session: dict = Depends(_require_web), db: Session = Depends(get_db)):
         devices = db.scalars(select(Device).order_by(Device.id.desc())).all()
-        info = {
-            "data_dir": str(config.data_dir()),
-            "db_url": config.db_url(),
-            "model": os.environ.get("OPENCODE_MODEL", "deepseek-v4.1-flash"),
-            "effort": config.notes_effort(),
-            "seed_year": config.seed_year(),
-            "groq_configured": bool(os.environ.get("GROQ_API_KEY", "").strip()),
-            "opencode_configured": bool(os.environ.get("OPENCODE_API_KEY", "").strip()),
-            "public_url": config.public_url(),
-            "style_path": str(config.style_path()),
-            "version": APP_VERSION,
-        }
+        info = _runtime_info()
         return _render(
             request,
             "settings.html",
@@ -1056,18 +1145,7 @@ def create_app() -> FastAPI:
         _dev, token = create_device(db, name.strip() or "device")
         db.commit()
         devices = db.scalars(select(Device).order_by(Device.id.desc())).all()
-        info = {
-            "data_dir": str(config.data_dir()),
-            "db_url": config.db_url(),
-            "model": os.environ.get("OPENCODE_MODEL", "deepseek-v4.1-flash"),
-            "effort": config.notes_effort(),
-            "seed_year": config.seed_year(),
-            "groq_configured": bool(os.environ.get("GROQ_API_KEY", "").strip()),
-            "opencode_configured": bool(os.environ.get("OPENCODE_API_KEY", "").strip()),
-            "public_url": config.public_url(),
-            "style_path": str(config.style_path()),
-            "version": APP_VERSION,
-        }
+        info = _runtime_info()
         return _render(
             request,
             "settings.html",
@@ -1078,6 +1156,30 @@ def create_app() -> FastAPI:
             msg="Device token created (shown once)",
             active="settings",
         )
+
+    @app.post("/settings/password")
+    def web_change_password(
+        request: Request,
+        current_password: str = Form(default=""),
+        new_password: str = Form(default=""),
+        confirm_password: str = Form(default=""),
+        csrf_token: str = Form(default=""),
+        session: dict = Depends(_require_web),
+        db: Session = Depends(get_db),
+    ):
+        _check_csrf(session, csrf_token)
+        from .models import User
+
+        user = db.scalar(select(User).where(User.username == session.get("u")))
+        if user is None or not security.verify_password(current_password, user.password_hash):
+            return _redirect("/settings?msg=Current password is incorrect")
+        if len(new_password) < 8:
+            return _redirect("/settings?msg=New password must be at least 8 characters")
+        if new_password != confirm_password:
+            return _redirect("/settings?msg=New passwords do not match")
+        user.password_hash = security.hash_password(new_password)
+        db.commit()
+        return _redirect("/settings?msg=Admin password changed")
 
     @app.post("/devices/{device_id}/revoke")
     def web_revoke_device(

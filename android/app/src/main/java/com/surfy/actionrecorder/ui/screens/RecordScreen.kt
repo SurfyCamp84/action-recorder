@@ -131,7 +131,7 @@ fun RecordScreen(viewModel: RecordViewModel, modifier: Modifier = Modifier) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    AssistChip(onClick = { }, label = { Text("Rok 2026") })
+                    AssistChip(onClick = { }, label = { Text("Rok ${settings.seedYear}") })
                 }
 
                 state.error?.let { err ->
@@ -312,7 +312,7 @@ fun RecordScreen(viewModel: RecordViewModel, modifier: Modifier = Modifier) {
 
                 Button(
                     onClick = viewModel::startRecording,
-                    enabled = hasMic && selected != null && settings.consentAcknowledged,
+                    enabled = hasMic && selected != null && settings.consentAcknowledged && !viewModel.starting,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(60.dp),
@@ -325,6 +325,7 @@ fun RecordScreen(viewModel: RecordViewModel, modifier: Modifier = Modifier) {
                     Spacer(Modifier.width(8.dp))
                     Text(
                         when {
+                            viewModel.starting -> "Spouštím…"
                             selected == null -> "Vyber předmět"
                             !settings.consentAcknowledged -> "Potvrď souhlas"
                             else -> "Spustit nahrávání"
@@ -384,7 +385,11 @@ private fun ActiveRecordingContent(
             )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text("Nahrávání běží", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    if (state.stopping) "Ukládám nahrávku…" else "Nahrávání běží",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
                 val subject = lecture?.subjectName.orEmpty()
                 val title = lecture?.title.orEmpty()
                 val line = listOf(subject, title).filter { it.isNotBlank() }.joinToString(" • ")
@@ -490,6 +495,7 @@ private fun ActiveRecordingContent(
         Spacer(Modifier.height(4.dp))
         Button(
             onClick = onStop,
+            enabled = !state.stopping,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(60.dp),
@@ -499,7 +505,11 @@ private fun ActiveRecordingContent(
                 contentColor = MaterialTheme.colorScheme.onError
             )
         ) {
-            Text("Zastavit nahrávání", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                if (state.stopping) "Ukládám nahrávku…" else "Zastavit nahrávání",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
         }
         Text(
             "Po zastavení se poslední segment uloží, odešle a přednáška se na serveru zařadí ke zpracování.",

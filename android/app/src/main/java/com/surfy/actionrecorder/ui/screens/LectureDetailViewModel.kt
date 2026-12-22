@@ -80,11 +80,11 @@ class LectureDetailViewModel(private val container: AppContainer) : ViewModel() 
             while (isActive) {
                 delay(5000)
                 val lec = repo.lectureDao.getById(id) ?: break
+                if (Formats.isErrorStatus(lec.status)) break
                 val sid = lec.serverId
                 if (sid == null) continue
                 if (!lec.completeSent && !lec.remote) continue
 
-                if (Formats.isErrorStatus(lec.status)) break
                 if (Formats.isDoneStatus(lec.status)) {
                     if (notesState.value is ContentState.Ready) break
                     loadNotesInternal(silent = true)

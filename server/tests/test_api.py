@@ -406,3 +406,143 @@ def test_lecture_without_theme_uses_suggested_theme(web, monkeypatch):
     docs = c.get("/api/documents?year=2026", headers=auth(token)).json()["documents"]
     doc = next(d for d in docs if d["subject_id"] == subj["id"])
     assert any(t["name"] == "Obecné" for t in doc["themes"])
+
+
+def test_complete_idempotent_empty_upload_web_docx_and_password_change(web, monkeypatch):
+    import re
+
+    c, token = web
+    subjects = c.get("/api/subjects", headers=auth(token)).json()["subjects"]
+    subj = subjects[0]
+    r = c.post(
+        "/api/lectures",
+        headers=auth(token),
+        json={"year": 2026, "subject_id": subj["id"], "theme": "Romantismus", "title": "Idempotence", "recorded_at": "2026-12-22T10:00:00"},
+    )
+    assert r.status_code == 200
+    lid = r.json()["id"]
+    # empty segment is rejected and does not create a segment row
+    r = c.put(f"/api/lectures/{lid}/segments/0", headers=auth(token), files={"file": ("empty.aac", b"", "audio/aac")})
+    assert r.status_code == 400
+    # valid segment + complete
+    assert c.put(f"/api/lectures/{lid}/segments/0", headers=auth(token), files={"file": ("s.aac", b"AUDIO", "audio/aac")}).status_code == 200
+    first = c.post(f"/api/lectures/{lid}/complete", headers=auth(token))
+    assert first.status_code == 200
+    jid = first.json()["job_id"]
+    # retry while queued returns the same job instead of creating a duplicate
+    again = c.post(f"/api/lectures/{lid}/complete", headers=auth(token))
+    assert again.status_code == 200 and again.json()["job_id"] == jid
+    _patch_pipeline(monkeypatch)
+    assert worker.process_next_job() is True
+    # retry after done is idempotent (no extra job)
+    done_retry = c.post(f"/api/lectures/{lid}/complete", headers=auth(token))
+    assert done_retry.status_code == 200
+    assert done_retry.json()["status"] == "done" and done_retry.json()["job_id"] == jid
+    # web lecture page links to the session-authenticated web route, not the device API
+    page = c.get(f"/lectures/{lid}")
+    assert page.status_code == 200
+    assert f"/lectures/{lid}/notes.docx" in page.text
+    assert f"/api/lectures/{lid}/notes.docx" not in page.text
+    docx = c.get(f"/lectures/{lid}/notes.docx")
+    assert docx.status_code == 200 and len(docx.content) > 0
+    # change admin password via settings form
+    settings = c.get("/settings")
+    csrf = re.search(r'name="csrf_token" value="([^"]+)"', settings.text).group(1)
+    bad = c.post(
+        "/settings/password",
+        data={"csrf_token": csrf, "current_password": "wrong", "new_password": "newpass123", "confirm_password": "newpass123"},
+        follow_redirects=True,
+    )
+    assert bad.status_code == 200 and "Current password is incorrect" in bad.text
+    changed = c.post(
+        "/settings/password",
+        data={"csrf_token": csrf, "current_password": "testpass", "new_password": "newpass123", "confirm_password": "newpass123"},
+        follow_redirects=False,
+    )
+    assert changed.status_code == 303
+    fresh = c.__class__(c.app)
+    assert fresh.post("/login", data={"username": "admin", "password": "testpass"}).status_code == 200
+    ok = fresh.post("/login", data={"username": "admin", "password": "newpass123"}, follow_redirects=False)
+    assert ok.status_code == 303
+
+
+def test_create_lecture_idempotency_key(client):
+    c, token = client
+    subjects = c.get("/api/subjects", headers=auth(token)).json()["subjects"]
+    subj = subjects[0]
+    body = {"year": 2026, "subject_id": subj["id"], "theme": "Romantismus", "title": "Idem", "recorded_at": "2026-12-22T11:00:00"}
+    h = {**auth(token), "Idempotency-Key": "lecture-local-123"}
+    r1 = c.post("/api/lectures", headers=h, json=body)
+    r2 = c.post("/api/lectures", headers=h, json=body)
+    assert r1.status_code == 200 and r2.status_code == 200
+    assert r1.json()["id"] == r2.json()["id"]
+    r3 = c.post("/api/lectures", headers={**auth(token), "Idempotency-Key": "lecture-local-456"}, json=body)
+    assert r3.status_code == 200 and r3.json()["id"] != r1.json()["id"]
+    lectures = c.get("/api/lectures", headers=auth(token)).json()["lectures"]
+    assert len([l for l in lectures if l["title"] == "Idem"]) == 2
+
+
+def test_move_sole_lecture_out_of_theme_deletes_old_theme(web, monkeypatch):
+    import re
+
+    c, token = web
+    subjects = c.get("/api/subjects", headers=auth(token)).json()["subjects"]
+    subj = subjects[0]
+
+    def fake_transcribe(lecture, segment_paths, work_dir):
+        return FAKE_TRANSCRIPT
+
+    def fake_notes(session, lecture, transcript_obj, work_dir, *, theme, existing_theme_override=None):
+        title = lecture.title
+        lecture_doc = {
+            "lecture_id": lecture.id,
+            "title": title,
+            "theme": theme.name,
+            "year": lecture.year,
+            "subject": lecture.subject.name,
+            "teacher": lecture.teacher.name if lecture.teacher else "",
+            "sections": [{"heading": title, "bullets": [{"text": f"**{title}** – obsah", "source": []}]}],
+            "exam_flags": [],
+        }
+        theme_doc = {"sections": lecture_doc["sections"], "summary": [f"Shrnutí {title}"], "exam": {"will": [], "wont": []}}
+        return {"theme_doc": theme_doc, "lecture_doc": lecture_doc, "meta": {"model": "m", "prompt_hash": "h"}, "factcheck": {}, "notes_out": work_dir / "notes"}
+
+    monkeypatch.setattr(pipeline, "transcribe_lecture", fake_transcribe)
+    monkeypatch.setattr(pipeline, "run_notes_for_lecture", fake_notes)
+
+    r = c.post(
+        "/api/lectures",
+        headers=auth(token),
+        json={"year": 2026, "subject_id": subj["id"], "theme": "Solo1", "title": "Jediná", "recorded_at": "2026-12-22T12:00:00"},
+    )
+    lid = r.json()["id"]
+    assert c.put(f"/api/lectures/{lid}/segments/0", headers=auth(token), files={"file": ("s.aac", b"SOLO", "audio/aac")}).status_code == 200
+    assert c.post(f"/api/lectures/{lid}/complete", headers=auth(token)).status_code == 200
+    assert worker.process_next_job() is True
+    docs = c.get("/api/documents?year=2026", headers=auth(token)).json()["documents"]
+    doc = next(d for d in docs if d["subject_id"] == subj["id"])
+    assert [t["name"] for t in doc["themes"]] == ["Solo1"]
+
+    page = c.get(f"/lectures/{lid}")
+    csrf = re.search(r'name="csrf_token" value="([^"]+)"', page.text).group(1)
+    r = c.post(f"/lectures/{lid}/theme", data={"theme_name": "Solo2", "csrf_token": csrf}, follow_redirects=False)
+    assert r.status_code == 303
+    assert worker.process_next_job() is True
+    # old theme is deleted without FK error, lecture moved to Solo2
+    lec = c.get(f"/api/lectures/{lid}", headers=auth(token)).json()
+    assert lec["status"] == "done", lec
+    assert lec["theme_name"] == "Solo2"
+    docs = c.get("/api/documents?year=2026", headers=auth(token)).json()["documents"]
+    doc = next(d for d in docs if d["subject_id"] == subj["id"])
+    names = [t["name"] for t in doc["themes"]]
+    assert "Solo2" in names and "Solo1" not in names
+
+
+def test_health_returns_503_when_db_down(client, monkeypatch):
+    from app import db as app_db
+
+    c, _token = client
+    monkeypatch.setattr(app_db, "ping_db", lambda: False)
+    r = c.get("/api/health")
+    assert r.status_code == 503
+    assert r.json()["status"] == "degraded" and r.json()["db"] is False

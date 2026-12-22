@@ -37,6 +37,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
@@ -108,6 +110,7 @@ class RecordingService : LifecycleService() {
     private var subjectLabel = ""
     private var lectureTitle = ""
     private var lastNotifSecond = -1L
+    private val saveMutex = Mutex()
 
     private val rotateRunnable = object : Runnable {
         override fun run() {
@@ -127,8 +130,19 @@ class RecordingService : LifecycleService() {
         super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
             ACTION_START -> handleStart(intent.getStringExtra(EXTRA_LECTURE_ID))
-            ACTION_STOP -> handleStop()
-            else -> if (lectureId == null) stopSelf()
+            ACTION_STOP -> {
+                if (lectureId == null) {
+                    // Started via startForegroundService() with nothing to stop: satisfy the FGS contract.
+                    startForegroundSafely("Zastavuji…", "")
+                    cleanupAndStop()
+                } else {
+                    handleStop()
+                }
+            }
+            else -> if (lectureId == null) {
+                startForegroundSafely("Zastavuji…", "")
+                cleanupAndStop()
+            }
         }
         return START_NOT_STICKY
     }
@@ -137,37 +151,43 @@ class RecordingService : LifecycleService() {
     // Start
     // ------------------------------------------------------------------
 
+    private fun startForegroundSafely(title: String, text: String): Boolean = try {
+        ServiceCompat.startForeground(
+            this,
+            NOTIFICATION_ID,
+            buildNotification(title, text),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        )
+        true
+    } catch (_: Throwable) {
+        false
+    }
+
     private fun handleStart(id: String?) {
         if (id == null) {
-            stopSelf()
+            startForegroundSafely("Zastavuji…", "")
+            cleanupAndStop()
             return
         }
         if (lectureId != null) return
+
+        // Always satisfy startForegroundService() before any early exit (permission/start failure).
+        if (!startForegroundSafely("Spouštím nahrávání…", "Příprava mikrofonu")) {
+            val msg = "Nepodařilo se spustit foreground službu."
+            serviceScope.launch {
+                withContext(Dispatchers.IO) { repo.markRecordingFailed(id, msg) }
+                RecordingStateHolder.fail("Nepodařilo se spustit nahrávání na pozadí.")
+                stopSelf()
+            }
+            return
+        }
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             val msg = "Chybí oprávnění k mikrofonu. Povol mikrofon v Úvodním nastavení."
             serviceScope.launch {
                 withContext(Dispatchers.IO) { repo.markRecordingFailed(id, msg) }
                 RecordingStateHolder.fail(msg)
-                stopSelf()
-            }
-            return
-        }
-
-        try {
-            val notif = buildNotification("Spouštím nahrávání…", "Příprava mikrofonu")
-            ServiceCompat.startForeground(
-                this,
-                NOTIFICATION_ID,
-                notif,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
-        } catch (t: Throwable) {
-            val msg = "Nepodařilo se spustit foreground službu: ${t.message ?: t.javaClass.simpleName}"
-            serviceScope.launch {
-                withContext(Dispatchers.IO) { repo.markRecordingFailed(id, msg) }
-                RecordingStateHolder.fail("Nepodařilo se spustit nahrávání na pozadí.")
-                stopSelf()
+                cleanupAndStop()
             }
             return
         }
@@ -184,6 +204,8 @@ class RecordingService : LifecycleService() {
                 cleanupAndStop()
                 return@launch
             }
+            // Stop was requested while we were still loading the lecture.
+            if (stopping || lectureId != id) return@launch
             subjectLabel = lecture.subjectName.ifBlank { "Přednáška" }
             lectureTitle = lecture.title.ifBlank { "Nahrávka" }
             val settings = repo.settings.snapshot()
@@ -315,8 +337,10 @@ class RecordingService : LifecycleService() {
     }
 
     private suspend fun saveAndQueue(id: String, index: Int, file: File, format: String, durationMs: Long) {
-        repo.saveFinalizedSegment(id, index, file, format, durationMs)
-        repo.enqueueSegmentUpload(id, index)
+        saveMutex.withLock {
+            repo.saveFinalizedSegment(id, index, file, format, durationMs)
+            repo.enqueueSegmentUpload(id, index)
+        }
     }
 
     // ------------------------------------------------------------------
@@ -345,22 +369,27 @@ class RecordingService : LifecycleService() {
         tickerJob = null
         unregisterAudioCallback()
         releaseWakeLock()
-        RecordingStateHolder.reset()
+        // Keep active=true (stopping=true) until the final segment is saved so the UI cannot
+        // start a second recording that the service would silently ignore.
+        RecordingStateHolder.beginStopping()
 
         serviceScope.launch {
             withContext(Dispatchers.IO) {
-                if (oldFile != null && oldFile.exists() && oldFile.length() > 0) {
-                    repo.saveFinalizedSegment(id, oldIndex, oldFile, oldFormat, segDuration)
-                    repo.enqueueSegmentUpload(id, oldIndex)
-                }
-                val count = repo.segmentDao.getByLecture(id).size
-                if (count == 0) {
-                    repo.markRecordingFailed(id, "Nahrávka neobsahuje žádný audio segment.")
-                } else {
-                    repo.markRecordingStopped(id, totalDurationSec)
-                    repo.enqueueCompleteIfReady(id)
+                saveMutex.withLock {
+                    if (oldFile != null && oldFile.exists() && oldFile.length() > 0) {
+                        repo.saveFinalizedSegment(id, oldIndex, oldFile, oldFormat, segDuration)
+                        repo.enqueueSegmentUpload(id, oldIndex)
+                    }
+                    val count = repo.segmentDao.getByLecture(id).size
+                    if (count == 0) {
+                        repo.markRecordingFailed(id, "Nahrávka neobsahuje žádný audio segment.")
+                    } else {
+                        repo.markRecordingStopped(id, totalDurationSec)
+                        repo.enqueueCompleteIfReady(id)
+                    }
                 }
             }
+            RecordingStateHolder.reset()
             cleanupAndStop()
         }
     }
@@ -373,6 +402,7 @@ class RecordingService : LifecycleService() {
         unregisterAudioCallback()
         releaseWakeLock()
         lectureId = null
+        stopping = false
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf()
     }
@@ -380,10 +410,29 @@ class RecordingService : LifecycleService() {
     override fun onDestroy() {
         mainHandler.removeCallbacks(rotateRunnable)
         tickerJob?.cancel()
-        // Unexpected destroy: stop the encoder so the file is finalized; recovery scans it on next start.
+        val orphanId = lectureId
+        // Unexpected destroy (or a cancelled stop): stop the encoder so the file is finalized and
+        // mark the lecture interrupted if it was not finalized yet.
         if (recorder != null) stopRecorderSafely()
         unregisterAudioCallback()
         releaseWakeLock()
+        if (orphanId != null) {
+            val app = application as? ActionRecorderApp
+            app?.container?.applicationScope?.launch(Dispatchers.IO) {
+                runCatching {
+                    val lec = repo.lectureDao.getById(orphanId) ?: return@launch
+                    if (lec.status == "recording") {
+                        repo.recoverLectureFiles(lec)
+                        repo.lectureDao.setStatus(
+                            orphanId,
+                            "interrupted",
+                            "Nahrávání bylo přerušeno. Můžeš nahrávku obnovit a odeslat, nebo ji zahodit.",
+                            System.currentTimeMillis()
+                        )
+                    }
+                }
+            }
+        }
         if (RecordingStateHolder.state.value.active) RecordingStateHolder.reset()
         serviceScope.cancel()
         super.onDestroy()
@@ -437,6 +486,10 @@ class RecordingService : LifecycleService() {
 
     private fun registerAudioCallback() {
         val am = audioManager ?: return
+        val initialSilenced = runCatching {
+            am.getActiveRecordingConfigurations().any { it.isClientSilenced }
+        }.getOrDefault(false)
+        RecordingStateHolder.setMicSilenced(initialSilenced)
         val cb = object : AudioManager.AudioRecordingCallback() {
             override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
                 val silenced = configs.any { it.isClientSilenced }

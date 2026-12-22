@@ -22,7 +22,12 @@ import java.util.concurrent.TimeUnit
 
 sealed interface ApiResult<out T> {
     data class Ok<T>(val value: T, val code: Int = 200) : ApiResult<T>
-    data class Err(val message: String, val code: Int? = null, val isNetwork: Boolean = false) : ApiResult<Nothing>
+    data class Err(
+        val message: String,
+        val code: Int? = null,
+        val isNetwork: Boolean = false,
+        val isConfiguration: Boolean = false
+    ) : ApiResult<Nothing>
 }
 
 class ApiClient(private val settings: SettingsRepository) {
@@ -38,7 +43,8 @@ class ApiClient(private val settings: SettingsRepository) {
         .retryOnConnectionFailure(true)
         .build()
 
-    private fun baseUrlOrNull(): String? = settings.serverUrl().takeIf { it.isNotBlank() }
+    private fun baseUrlOrNull(): String? =
+        SettingsRepository.normalizeServerUrl(settings.serverUrl()).takeIf { it.isNotBlank() }
 
     private fun authHeaderOrNull(): String? =
         settings.token().takeIf { it.isNotBlank() }?.let { "Bearer $it" }
@@ -52,10 +58,14 @@ class ApiClient(private val settings: SettingsRepository) {
         body: RequestBody? = null,
         requireToken: Boolean = true,
         query: Map<String, String> = emptyMap(),
-        extraHeaders: Map<String, String> = emptyMap()
+        extraHeaders: Map<String, String> = emptyMap(),
+        baseOverride: String? = null,
+        tokenOverride: String? = null
     ): Pair<Request?, String?> {
-        val base = baseUrlOrNull() ?: return null to "Není nastavena adresa serveru. Otevři Nastavení."
-        val auth = authHeaderOrNull()
+        val base = (baseOverride ?: baseUrlOrNull())?.trimEnd('/')
+            ?: return null to "Není nastavena adresa serveru. Otevři Nastavení."
+        val token = (tokenOverride ?: settings.token()).trim()
+        val auth = token.takeIf { it.isNotBlank() }?.let { "Bearer $it" }
         if (requireToken && auth == null) return null to "Chybí device token. Otevři Nastavení."
         val url = (base + path).toHttpUrlOrNull()
             ?.newBuilder()
@@ -114,7 +124,7 @@ class ApiClient(private val settings: SettingsRepository) {
 
     suspend fun health(): ApiResult<HealthInfo> {
         val (req, err) = buildRequest("/api/health", requireToken = false)
-        if (req == null) return ApiResult.Err(err!!)
+        if (req == null) return ApiResult.Err(err!!, isConfiguration = true)
         val started = System.nanoTime()
         return when (val res = execute(req)) {
             is ApiResult.Ok -> ApiResult.Ok(
@@ -125,11 +135,47 @@ class ApiClient(private val settings: SettingsRepository) {
         }
     }
 
+    /** Authenticated connection test used by Settings without persisting anything. */
+    suspend fun testConnection(serverUrl: String, token: String): ApiResult<HealthInfo> = withContext(Dispatchers.IO) {
+        val base = SettingsRepository.normalizeServerUrl(serverUrl)
+        if (base.isBlank()) return@withContext ApiResult.Err("Není nastavena adresa serveru. Otevři Nastavení.", isConfiguration = true)
+        if (token.isBlank()) return@withContext ApiResult.Err("Chybí device token. Otevři Nastavení.", isConfiguration = true)
+        val started = System.nanoTime()
+        var healthInfo: HealthInfo? = null
+        val (healthReq, herr) = buildRequest("/api/health", requireToken = false, baseOverride = base, tokenOverride = token)
+        if (healthReq == null) return@withContext ApiResult.Err(herr!!, isConfiguration = true)
+        when (val hres = execute(healthReq)) {
+            is ApiResult.Err -> return@withContext hres
+            is ApiResult.Ok -> {
+                healthInfo = JsonUtil.parseHealth(hres.value, (System.nanoTime() - started) / 1_000_000)
+                if (!healthInfo.status.equals("ok", ignoreCase = true)) {
+                    return@withContext ApiResult.Err("Server hlásí stav „${healthInfo.status}“ – zkontroluj databázi a konfiguraci.")
+                }
+            }
+        }
+        val (subjReq, serr) = buildRequest("/api/subjects", requireToken = true, baseOverride = base, tokenOverride = token)
+        if (subjReq == null) return@withContext ApiResult.Err(serr!!, isConfiguration = true)
+        when (val sres = execute(subjReq)) {
+            is ApiResult.Err -> sres
+            is ApiResult.Ok -> {
+                val subjects = JsonUtil.parseSubjects(sres.value)
+                    ?: return@withContext ApiResult.Err("Neočekávaný formát odpovědi /api/subjects")
+                val latency = (System.nanoTime() - started) / 1_000_000
+                ApiResult.Ok(
+                    (healthInfo ?: HealthInfo("ok", latency, "")).copy(
+                        latencyMs = latency,
+                        subjectCount = subjects.size
+                    )
+                )
+            }
+        }
+    }
+
     // ---- subjects ----
 
     suspend fun getSubjects(): ApiResult<List<SubjectDto>> {
         val (req, err) = buildRequest("/api/subjects")
-        if (req == null) return ApiResult.Err(err!!)
+        if (req == null) return ApiResult.Err(err!!, isConfiguration = true)
         return when (val res = execute(req)) {
             is ApiResult.Ok -> JsonUtil.parseSubjects(res.value)
                 ?.let { ApiResult.Ok(it, res.code) }
@@ -155,7 +201,7 @@ class ApiClient(private val settings: SettingsRepository) {
             body = body,
             extraHeaders = mapOf("Idempotency-Key" to "lecture-$localId")
         )
-        if (req == null) return ApiResult.Err(err!!)
+        if (req == null) return ApiResult.Err(err!!, isConfiguration = true)
         return when (val res = execute(req)) {
             is ApiResult.Ok -> {
                 val parsed = JsonUtil.parseLectureSingle(res.value)
@@ -184,7 +230,7 @@ class ApiClient(private val settings: SettingsRepository) {
             body = multipart,
             extraHeaders = mapOf("Idempotency-Key" to idempotencyKey)
         )
-        if (req == null) return ApiResult.Err(err!!)
+        if (req == null) return ApiResult.Err(err!!, isConfiguration = true)
         return when (val res = execute(req)) {
             is ApiResult.Ok -> ApiResult.Ok(res.value, res.code)
             is ApiResult.Err -> res
@@ -198,7 +244,7 @@ class ApiClient(private val settings: SettingsRepository) {
             body = "{}".toRequestBody(jsonMedia),
             extraHeaders = mapOf("Idempotency-Key" to idempotencyKey)
         )
-        if (req == null) return ApiResult.Err(err!!)
+        if (req == null) return ApiResult.Err(err!!, isConfiguration = true)
         return when (val res = execute(req)) {
             is ApiResult.Ok -> {
                 val dto = JsonUtil.parseLectureSingle(res.value)
@@ -215,7 +261,7 @@ class ApiClient(private val settings: SettingsRepository) {
             method = "POST",
             body = "{}".toRequestBody(jsonMedia)
         )
-        if (req == null) return ApiResult.Err(err!!)
+        if (req == null) return ApiResult.Err(err!!, isConfiguration = true)
         return when (val res = execute(req)) {
             is ApiResult.Ok -> ApiResult.Ok(res.value, res.code)
             is ApiResult.Err -> res
@@ -224,7 +270,7 @@ class ApiClient(private val settings: SettingsRepository) {
 
     suspend fun getLectures(): ApiResult<List<RemoteLectureDto>> {
         val (req, err) = buildRequest("/api/lectures")
-        if (req == null) return ApiResult.Err(err!!)
+        if (req == null) return ApiResult.Err(err!!, isConfiguration = true)
         return when (val res = execute(req)) {
             is ApiResult.Ok -> JsonUtil.parseLectures(res.value)
                 ?.let { ApiResult.Ok(it, res.code) }
@@ -235,7 +281,7 @@ class ApiClient(private val settings: SettingsRepository) {
 
     suspend fun getLecture(serverLectureId: String): ApiResult<RemoteLectureDto> {
         val (req, err) = buildRequest("/api/lectures/${enc(serverLectureId)}")
-        if (req == null) return ApiResult.Err(err!!)
+        if (req == null) return ApiResult.Err(err!!, isConfiguration = true)
         return when (val res = execute(req)) {
             is ApiResult.Ok -> JsonUtil.parseLectureSingle(res.value)
                 ?.let { ApiResult.Ok(it, res.code) }
@@ -246,13 +292,13 @@ class ApiClient(private val settings: SettingsRepository) {
 
     suspend fun getTranscriptRaw(serverLectureId: String): ApiResult<String> {
         val (req, err) = buildRequest("/api/lectures/${enc(serverLectureId)}/transcript")
-        if (req == null) return ApiResult.Err(err!!)
+        if (req == null) return ApiResult.Err(err!!, isConfiguration = true)
         return execute(req)
     }
 
     suspend fun getLectureNotesRaw(serverLectureId: String): ApiResult<String> {
         val (req, err) = buildRequest("/api/lectures/${enc(serverLectureId)}/notes")
-        if (req == null) return ApiResult.Err(err!!)
+        if (req == null) return ApiResult.Err(err!!, isConfiguration = true)
         return execute(req)
     }
 
@@ -260,13 +306,13 @@ class ApiClient(private val settings: SettingsRepository) {
 
     suspend fun getDocumentsRaw(year: Int): ApiResult<String> {
         val (req, err) = buildRequest("/api/documents", query = mapOf("year" to year.toString()))
-        if (req == null) return ApiResult.Err(err!!)
+        if (req == null) return ApiResult.Err(err!!, isConfiguration = true)
         return execute(req)
     }
 
     suspend fun getDocumentRaw(documentId: String): ApiResult<String> {
         val (req, err) = buildRequest("/api/documents/${enc(documentId)}")
-        if (req == null) return ApiResult.Err(err!!)
+        if (req == null) return ApiResult.Err(err!!, isConfiguration = true)
         return execute(req)
     }
 
@@ -274,7 +320,7 @@ class ApiClient(private val settings: SettingsRepository) {
     suspend fun download(path: String, query: Map<String, String> = emptyMap(), destFile: File): ApiResult<File> =
         withContext(Dispatchers.IO) {
             val (req, err) = buildRequest(path, query = query)
-            if (req == null) return@withContext ApiResult.Err(err!!)
+            if (req == null) return@withContext ApiResult.Err(err!!, isConfiguration = true)
             try {
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) {

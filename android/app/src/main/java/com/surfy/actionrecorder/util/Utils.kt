@@ -15,6 +15,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.max
@@ -29,7 +30,8 @@ object Formats {
         return runCatching { Instant.parse(s).toEpochMilli() }.getOrNull()
             ?: runCatching { OffsetDateTime.parse(s).toInstant().toEpochMilli() }.getOrNull()
             ?: runCatching {
-                LocalDateTime.parse(s).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                // Server timestamps without an offset are naive UTC.
+                LocalDateTime.parse(s).atZone(ZoneOffset.UTC).toInstant().toEpochMilli()
             }.getOrNull()
             ?: runCatching {
                 LocalDate.parse(s.take(10)).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()

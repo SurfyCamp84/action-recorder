@@ -133,6 +133,12 @@ fun SettingsScreen(
                         color = if (h.ok) Color(0xFF1B8A55) else MaterialTheme.colorScheme.error
                     )
                 }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Otestování nic neukládá – po úspěšném testu klepni na Uložit.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             InfoCard(title = "Nahrávání") {

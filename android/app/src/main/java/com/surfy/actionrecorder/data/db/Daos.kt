@@ -45,6 +45,9 @@ interface LectureDao {
     @Query("UPDATE lectures SET subjectId = :subjectId, updatedAt = :now WHERE id = :id")
     suspend fun setSubjectId(id: String, subjectId: String, now: Long)
 
+    @Query("UPDATE lectures SET serverId = NULL, completeSent = 0, status = 'recorded', error = NULL, updatedAt = :now WHERE id = :id")
+    suspend fun clearRemoteLink(id: String, now: Long)
+
     @Query("UPDATE lectures SET status = :status, error = :error, updatedAt = :now WHERE id = :id")
     suspend fun setStatus(id: String, status: String, error: String?, now: Long)
 
@@ -98,6 +101,9 @@ interface SegmentDao {
 
     @Query("UPDATE segments SET uploadState = 'PENDING', lastError = NULL, attempts = 0 WHERE lectureId = :lectureId AND uploadState != 'UPLOADED'")
     suspend fun resetFailedForLecture(lectureId: String)
+
+    @Query("UPDATE segments SET uploadState = 'PENDING', lastError = NULL, attempts = 0, uploadedAt = NULL WHERE lectureId = :lectureId")
+    suspend fun resetAllForLecture(lectureId: String)
 
     @Query("SELECT lectureId, COUNT(*) AS total, SUM(CASE WHEN uploadState = 'UPLOADED' THEN 1 ELSE 0 END) AS uploaded, SUM(CASE WHEN uploadState = 'FAILED' THEN 1 ELSE 0 END) AS failed FROM segments GROUP BY lectureId")
     fun observeStats(): Flow<List<LectureSegmentStats>>

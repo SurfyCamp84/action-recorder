@@ -5,7 +5,7 @@ A personal Czech lecture recorder + homelab notes pipeline:
 1. **Action Recorder (Android)** — native Kotlin/Compose recorder that captures a lecture with the screen off in 5-minute AAC segments, uploads them over Tailscale, and shows notes on the phone.
 2. **Lecture Notes (homelab web app)** — FastAPI + SQLite + DB-backed worker + Jinja2 UI. Receives audio, transcribes Czech with **Groq Whisper**, fact-checks via the web, generates pure notes with **DeepSeek V4.1 Flash via OpenCode Go**, merges each lecture into a persistent **yearly subject document** by bigger theme, and keeps per-lecture pure notes for the **Hodiny** review tab.
 
-**Status:** Phase 0 (quality spike) approved; Phase 1 server + worker + web UI + installers built and tested (12 server tests pass; real 14-min e2e passed); Android source complete and **debug APK built & verified** at [`android/ActionRecorder-debug.apk`](android/ActionRecorder-debug.apk) (36.4 MB, debug-signed; real-device runtime test pending).
+**Status:** v0.8.0 — Phase 0 (quality spike) approved; Phase 1 server + worker + web UI + installers built, hardened and tested (**20 server tests pass**; real 14-min e2e passed); Android source complete and **debug APK v1.0.1 built & verified** at [`android/ActionRecorder-debug.apk`](android/ActionRecorder-debug.apk) (36.95 MB, debug-signed; real-device runtime test pending).
 
 **Repo:** [SurfyCamp84/action-recorder](https://github.com/SurfyCamp84/action-recorder) · **Docs:** [PLAN.md](PLAN.md) · [PROGRESS.md](PROGRESS.md)
 
@@ -22,13 +22,13 @@ scripts/    One-line Proxmox LXC installer (whiptail TUI) + portable Debian/Ubun
 
 ## Features
 
-- **Recording (Android):** microphone foreground service (Android 14), 5-minute AAC segments (ADTS preferred, M4A fallback), wake lock, notification, segment recovery, WorkManager upload queue with retry/offline support.
+- **Recording (Android):** microphone foreground service (Android 14), 5-minute AAC segments (ADTS preferred, M4A fallback), wake lock, notification, segment recovery, WorkManager upload queue with retry/offline support, stop/start race guard, stale-server-link recovery and idempotent lecture creation (`Idempotency-Key`).
 - **Recording flow:** select the **předmět** at recording start; that routes the lecture into the `2026` year+subject document. The bigger theme (e.g. `Romantismus`) is auto-suggested from the transcript and can be edited in the review UI.
 - **ASR:** Groq `whisper-large-v3`, chunked at silence into 8–10 min pieces; two-pass loudness normalization (`highpass=80` + `loudnorm` target ≈ −14 LUFS) so quiet classroom recordings are audible to ASR.
 - **Notes pipeline:** analysis (map-reduce chunks for 90-min lectures) → web factcheck (Wikipedia cs/en + DuckDuckGo fallback, cached) → compose pure notes → deterministic quality report → editor merge → verify. Only `deepseek-v4.1-flash` is used (effort `low`/`high`/`max`, default `high`); final notes content is written by the model editor pass.
 - **Yearly subject documents:** one persistent document per year+subject (`Čeština 2026`) with bigger themes; each new lecture is merged into its theme, with theme version history + rollback. Each theme ends with `Shrnutí` (2–4 bullets) and one consolidated `K testu` section (`bude u testu` / `nebude u testu`) — last and only once per theme.
 - **Hodiny tab:** per-subject chronological list of lectures; opens only that lecture's finalized pure notes (no exam/test section, no theme summary, no merged content) with previous/next lecture navigation — for reviewing the last lecture before the next one.
-- **Web UI:** review queue, lecture detail (audio player, transcript, pure notes, internal exam cues, reprocess, theme edit), Výpisky (yearly docs/themes, PDF/DOCX downloads), Hodiny, subjects, style samples, jobs, settings + device tokens.
+- **Web UI:** review queue, lecture detail (audio player, transcript, pure notes, internal exam cues, reprocess, theme edit, auto-refresh while processing), Výpisky (yearly docs/themes, PDF/DOCX downloads), Hodiny, subjects, style samples, jobs, settings + device tokens + admin password change. Setup is guided: installer prints URL/admin password/device token; the Android onboarding has a server URL + token step with an authenticated connection test.
 - **Auth/security:** Argon2 admin login + signed session cookie + CSRF; per-device bearer tokens (hashed server-side, revocable); upload size limit; path traversal protection; login rate limit.
 - **Seed data:** 14 subjects and their main teachers for 2026 (PLAN Appendix A; second teachers are speakers/labs and ignored).
 - **Installers:** Proxmox one-line whiptail TUI wrapper (user sets all homelab values; host-side Tailscale Serve; no Tailscale inside LXC) and portable Debian/Ubuntu systemd installer; `update.sh` preserves data/env.
@@ -66,13 +66,13 @@ sudo bash scripts/update.sh
 
 ## Android APK
 
-A prebuilt **debug** APK is included at `android/ActionRecorder-debug.apk` (36.4 MB, version 1.0.0, minSdk 29 / targetSdk 35, signed with the Android debug key — for personal sideloading only).
+A prebuilt **debug** APK is included at `android/ActionRecorder-debug.apk` (38,745,852 bytes / 36.95 MB, version 1.0.1, versionCode 2, minSdk 29 / targetSdk 35, SHA-256 `c91978537dacc14451c9705c1a5c31b8ee58b35b82470b7b8ea018de9a5bf802`, signed with the Android debug key — for personal sideloading only).
 
 ```bash
 adb install -r android/ActionRecorder-debug.apk
 ```
 
-Then enter the server URL (`https://<host>.<tailnet>.ts.net` from host Tailscale Serve, or a local `http://` address) and the device token from the web UI **Settings**. See [android/README.md](android/README.md) for the build-from-source steps, permissions, features, and known limitations.
+Then enter the server URL (`https://<host>.<tailnet>.ts.net` from host Tailscale Serve, or a local `http://` address) and the device token from the installer output or the web UI **Settings**; onboarding has the same fields plus an authenticated "Otestovat připojení" check. See [android/README.md](android/README.md) for the build-from-source steps, permissions, features, and known limitations.
 
 ---
 
@@ -83,7 +83,7 @@ From the repo root (uses `.venv`):
 ```bash
 .venv/bin/pip install -r server/requirements.txt
 
-# server tests (12 tests, mocked pipeline — no API keys needed; PDF test auto-adapts if LibreOffice is absent)
+# server tests (20 tests, mocked pipeline — no API keys needed; PDF test auto-adapts if LibreOffice is absent)
 cd server && PYTHONPATH=. ../.venv/bin/pytest -q
 # Windows (PowerShell): cd server; $env:PYTHONPATH='.'; ..\.venv\Scripts\python.exe -m pytest -q
 

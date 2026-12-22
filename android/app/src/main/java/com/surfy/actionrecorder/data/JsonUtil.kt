@@ -134,7 +134,12 @@ object JsonUtil {
     fun parseHealth(raw: String, latencyMs: Long): HealthInfo {
         val o = parseRoot(raw)?.asObj()
         val status = o?.str("status", "state") ?: if (o != null) "ok" else "unknown"
-        return HealthInfo(status = status, latencyMs = latencyMs, raw = raw.take(400))
+        return HealthInfo(
+            status = status,
+            latencyMs = latencyMs,
+            raw = raw.take(400),
+            seedYear = o?.int("seed_year", "seedYear")
+        )
     }
 
     // ---- subjects ----

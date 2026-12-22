@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_notes.html" import render_sections %}
 {% block title %}{{ lecture.title or 'Lecture' }} · Lecture Notes{% endblock %}
+{% block head %}{% if lecture.status in ['created','uploading','queued','processing'] %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block content %}
 <p class="small"><a href="/lectures">← Lectures</a></p>
 <h1>{{ lecture.title or '(untitled lecture)' }}</h1>
@@ -23,7 +24,7 @@
       {% if lecture.status == 'done' %}
         <a class="btn" href="/hodiny/{{ lecture.id }}">Open in Hodiny</a>
       {% endif %}
-      <a class="btn" href="/api/lectures/{{ lecture.id }}/notes.docx">Download notes.docx</a>
+      <a class="btn" href="/lectures/{{ lecture.id }}/notes.docx">Download notes.docx</a>
     </div>
     <div style="flex:2">
       <h2 style="margin-top:0">Theme</h2>

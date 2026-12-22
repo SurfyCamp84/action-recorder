@@ -91,15 +91,86 @@ else
     LECTURE_NOTES_STYLE_PATH="$APP_DIR/phase0/style_guide.md" \
     "$APP_DIR/venv/bin/python" -m app.cli seed --year 2026
   )
+  # Migrations run as root; make sure SQLite/WAL files stay writable by the service user.
+  chown -R "$SERVICE_USER:$SERVICE_USER" "$DATA_DIR" 2>/dev/null || true
+  chmod 0750 "$DATA_DIR" 2>/dev/null || true
 fi
 
 log "Restarting services"
 if [ "$DRY_RUN" = "1" ]; then
-  printf '[dry-run] systemctl daemon-reload && systemctl restart lecture-notes-web lecture-notes-worker\n'
+  printf '[dry-run] rewrite systemd units, systemctl daemon-reload && systemctl restart lecture-notes-web lecture-notes-worker\n'
 elif command -v systemctl >/dev/null 2>&1; then
+  APP_PORT="$(grep -E '^LECTURE_NOTES_PORT=' "$ENV_FILE" | head -1 | cut -d= -f2- || true)"
+  APP_PORT="${APP_PORT:-8000}"
+  # Refresh systemd units so unit/env/port changes from a release are applied on update.
+  cat > /etc/systemd/system/lecture-notes-web.service <<EOF
+[Unit]
+Description=Lecture Notes web UI + API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=$SERVICE_USER
+Group=$SERVICE_USER
+WorkingDirectory=$APP_DIR/server
+EnvironmentFile=$ENV_FILE
+Environment=PYTHONPATH=$APP_DIR/server:$APP_DIR/phase0
+Environment=LECTURE_NOTES_PHASE0_DIR=$APP_DIR/phase0
+Environment=LECTURE_NOTES_STYLE_PATH=$APP_DIR/phase0/style_guide.md
+ExecStart=$APP_DIR/venv/bin/uvicorn app.main:app --host 0.0.0.0 --port $APP_PORT --workers 1
+Restart=always
+RestartSec=3
+MemoryMax=900M
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  cat > /etc/systemd/system/lecture-notes-worker.service <<EOF
+[Unit]
+Description=Lecture Notes DB-backed worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=$SERVICE_USER
+Group=$SERVICE_USER
+WorkingDirectory=$APP_DIR/server
+EnvironmentFile=$ENV_FILE
+Environment=PYTHONPATH=$APP_DIR/server:$APP_DIR/phase0
+Environment=LECTURE_NOTES_PHASE0_DIR=$APP_DIR/phase0
+Environment=LECTURE_NOTES_STYLE_PATH=$APP_DIR/phase0/style_guide.md
+ExecStart=$APP_DIR/venv/bin/python -m app.worker --poll 2
+Restart=always
+RestartSec=3
+MemoryMax=1300M
+
+[Install]
+WantedBy=multi-user.target
+EOF
   systemctl daemon-reload
+  systemctl enable lecture-notes-web.service lecture-notes-worker.service >/dev/null 2>&1 || true
   systemctl restart lecture-notes-web.service lecture-notes-worker.service
   systemctl --no-pager --lines=0 status lecture-notes-web.service lecture-notes-worker.service || true
+  health_ok=0
+  for _ in $(seq 1 20); do
+    if command -v curl >/dev/null 2>&1 && curl -fsS "http://127.0.0.1:${APP_PORT}/api/health" >/dev/null 2>&1; then
+      health_ok=1
+      break
+    fi
+    sleep 1
+  done
+  if [ "$health_ok" = "1" ]; then
+    log "Health check OK: $(curl -fsS "http://127.0.0.1:${APP_PORT}/api/health")"
+  else
+    die "health check did not respond on port ${APP_PORT}; check: systemctl status lecture-notes-web lecture-notes-worker"
+  fi
+  if systemctl is-active --quiet lecture-notes-worker.service; then
+    log "Worker service is active"
+  else
+    die "worker service is not active; check: systemctl status lecture-notes-worker"
+  fi
 else
   echo "systemctl not found; restart the web/worker processes manually"
 fi

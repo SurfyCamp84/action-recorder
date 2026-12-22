@@ -17,7 +17,8 @@ data class RecordingUiState(
     val batteryLevel: Int? = null,
     val batteryLow: Boolean = false,
     val warning: String? = null,
-    val error: String? = null
+    val error: String? = null,
+    val stopping: Boolean = false
 )
 
 /** Process-wide state shared between RecordingService and the Compose UI. */
@@ -48,6 +49,11 @@ object RecordingStateHolder {
 
     fun setMicSilenced(silenced: Boolean) {
         _state.update { it.copy(micSilenced = silenced) }
+    }
+
+    /** Stop was requested; keep active=true until the final segment is saved so Start stays blocked. */
+    fun beginStopping() {
+        _state.update { it.copy(stopping = true, warning = null) }
     }
 
     fun fail(message: String) {

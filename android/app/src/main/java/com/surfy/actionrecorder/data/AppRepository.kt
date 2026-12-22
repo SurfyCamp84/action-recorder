@@ -7,6 +7,7 @@ import com.surfy.actionrecorder.data.db.LectureEntity
 import com.surfy.actionrecorder.data.db.LectureSegmentStats
 import com.surfy.actionrecorder.data.db.SegmentEntity
 import com.surfy.actionrecorder.data.db.SubjectEntity
+import com.surfy.actionrecorder.recording.RecordingStateHolder
 import com.surfy.actionrecorder.upload.UploadScheduler
 import com.surfy.actionrecorder.util.FileOpener
 import com.surfy.actionrecorder.util.Formats
@@ -139,7 +140,7 @@ class AppRepository(
         val isoNow = Instant.now().toString()
         val lecture = LectureEntity(
             id = UUID.randomUUID().toString(),
-            year = 2026,
+            year = settings.snapshot().seedYear,
             subjectId = subject.id,
             subjectName = subject.name,
             teacherName = subject.teacherName,
@@ -203,9 +204,10 @@ class AppRepository(
         }
     }
 
-    private suspend fun enqueueForLecture(lectureId: String) {
+    private suspend fun enqueueForLecture(lectureId: String, includeFailed: Boolean = false) {
         val lecture = lectureDao.getById(lectureId) ?: return
         if (lecture.status == "recording") return
+        if (includeFailed) segmentDao.resetFailedForLecture(lectureId)
         val segments = segmentDao.getByLecture(lectureId)
         segments.filter { it.uploadState != "UPLOADED" && it.uploadState != "FAILED" }
             .forEach { scheduler.enqueueSegment(lectureId, it.index) }
@@ -216,18 +218,22 @@ class AppRepository(
         }
     }
 
-    /** Re-enqueues all pending uploads; also used after changing Wi-Fi-only / connectivity. */
-    suspend fun enqueuePendingUploads() {
+    /**
+     * Re-enqueues all pending uploads; also used after changing Wi-Fi-only / connectivity.
+     * [includeFailed] is for explicit user actions (Save / "Odeslat vše") so permanently failed
+     * segments are retried after the user fixes the URL or token.
+     */
+    suspend fun enqueuePendingUploads(includeFailed: Boolean = false) {
         val allLectures = lectureDao.getAll()
         for (lecture in allLectures) {
             if (lecture.remote) continue
             if (lecture.status == "interrupted" || lecture.status == "recording") continue
-            enqueueForLecture(lecture.id)
+            enqueueForLecture(lecture.id, includeFailed)
         }
     }
 
-    suspend fun reschedulePendingUploads() {
-        enqueuePendingUploads()
+    suspend fun reschedulePendingUploads(includeFailed: Boolean = false) {
+        enqueuePendingUploads(includeFailed)
     }
 
     // ---------------------------------------------------------------------
@@ -240,14 +246,19 @@ class AppRepository(
      * so the UI can offer "Obnovit a odeslat" / "Zahodit".
      */
     suspend fun recoverInterruptedRecordings() {
+        val now = System.currentTimeMillis()
+        val activeId = RecordingStateHolder.state.value.lectureId
         val stale = lectureDao.getByStatus("recording")
         for (lecture in stale) {
+            if (lecture.id == activeId) continue
+            // Grace window for a lecture just created while the app is starting up.
+            if (now - lecture.createdAt < 10_000) continue
             recoverLectureFiles(lecture)
             lectureDao.setStatus(
                 lecture.id,
                 "interrupted",
                 "Nahrávání bylo přerušeno. Můžeš nahrávku obnovit a odeslat, nebo ji zahodit.",
-                System.currentTimeMillis()
+                now
             )
         }
     }
@@ -321,9 +332,22 @@ class AppRepository(
     suspend fun retryLecture(localId: String) {
         val lecture = lectureDao.getById(localId) ?: return
         val now = System.currentTimeMillis()
+        val segments = segmentDao.getByLecture(localId)
+        if (segments.isEmpty()) {
+            lectureDao.setStatus(localId, "error", "Nahrávka neobsahuje žádný audio segment.", now)
+            return
+        }
         segmentDao.resetFailedForLecture(localId)
         lectureDao.clearError(localId, now)
-        if (!lecture.completeSent && lecture.status != "recording") {
+        if (lecture.completeSent) {
+            // Server-side processing error: re-queue the lecture instead of re-uploading.
+            when (val res = reprocessLecture(localId)) {
+                is ApiResult.Ok -> Unit
+                is ApiResult.Err -> lectureDao.setStatus(localId, "error", res.message, System.currentTimeMillis())
+            }
+            return
+        }
+        if (lecture.status != "recording") {
             lectureDao.markCompleteRequested(localId, now)
         }
         enqueueForLecture(localId)
@@ -371,7 +395,7 @@ class AppRepository(
                     theme = if (authoritative && r.theme.isNotBlank()) r.theme else existing.theme,
                     title = if (authoritative && r.title.isNotBlank()) r.title else existing.title,
                     recordedAt = r.recordedAt?.takeIf { it.isNotBlank() } ?: existing.recordedAt,
-                    durationSec = r.durationSec ?: existing.durationSec,
+                    durationSec = r.durationSec?.takeIf { it > 0 } ?: existing.durationSec,
                     status = if (authoritative) normalized else existing.status,
                     serverStatus = r.status,
                     error = if (authoritative) r.error else existing.error,
@@ -390,7 +414,7 @@ class AppRepository(
                         theme = r.theme.ifBlank { byId.theme },
                         title = r.title.ifBlank { byId.title },
                         recordedAt = r.recordedAt?.takeIf { it.isNotBlank() } ?: byId.recordedAt,
-                        durationSec = r.durationSec ?: byId.durationSec,
+                        durationSec = r.durationSec?.takeIf { it > 0 } ?: byId.durationSec,
                         status = Formats.normalizeRemoteStatus(r.status),
                         serverStatus = r.status,
                         error = r.error,
@@ -485,8 +509,17 @@ class AppRepository(
     }
 
     private fun isRetryable(err: ApiResult.Err): Boolean {
+        if (err.isConfiguration) return false
         val code = err.code
         return err.isNetwork || code == null || code == 408 || code == 429 || code >= 500
+    }
+
+    /** Server lost/never had the lecture (DB reset): drop the stale id, re-upload all segments and recreate it. */
+    private suspend fun resetRemoteLecture(localId: String) {
+        val now = System.currentTimeMillis()
+        lectureDao.clearRemoteLink(localId, now)
+        segmentDao.resetAllForLecture(localId)
+        enqueueForLecture(localId)
     }
 
     suspend fun uploadSegmentNow(localId: String, index: Int): UploadOutcome {
@@ -525,6 +558,10 @@ class AppRepository(
                 UploadOutcome.Success
             }
             is ApiResult.Err -> {
+                if (res.code == 404) {
+                    resetRemoteLecture(localId)
+                    return UploadOutcome.Retry("Přednáška na serveru nebyla nalezena, vytvářím ji znovu.")
+                }
                 val retryable = isRetryable(res)
                 segmentDao.updateUploadState(
                     segment.id,
@@ -582,6 +619,10 @@ class AppRepository(
                 UploadOutcome.Success
             }
             is ApiResult.Err -> {
+                if (res.code == 404) {
+                    resetRemoteLecture(localId)
+                    return UploadOutcome.Retry("Přednáška na serveru nebyla nalezena, odesílám ji znovu.")
+                }
                 if (isRetryable(res)) {
                     UploadOutcome.Retry(res.message)
                 } else {

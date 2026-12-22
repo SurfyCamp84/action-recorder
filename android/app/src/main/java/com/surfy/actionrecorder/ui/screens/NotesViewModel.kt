@@ -13,11 +13,13 @@ import com.surfy.actionrecorder.data.YearDocumentDto
 import com.surfy.actionrecorder.data.db.LectureEntity
 import com.surfy.actionrecorder.ui.components.ContentState
 import com.surfy.actionrecorder.util.FileOpener
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -31,8 +33,12 @@ class NotesViewModel(private val container: AppContainer) : ViewModel() {
     val allLectures: StateFlow<List<LectureEntity>> = repo.lectures
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val seedYear: StateFlow<Int> = container.settings.settings.map { it.seedYear }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 2026)
+
     var message by mutableStateOf<String?>(null)
     var refreshing by mutableStateOf(false)
+    private var documentJob: Job? = null
 
     init {
         loadDocuments()
@@ -47,7 +53,8 @@ class NotesViewModel(private val container: AppContainer) : ViewModel() {
             if (forceLoading || documentsState.value !is ContentState.Ready) {
                 documentsState.value = ContentState.Loading
             }
-            when (val res = repo.fetchDocuments(2026)) {
+            val year = container.settings.snapshot().seedYear
+            when (val res = repo.fetchDocuments(year)) {
                 is ApiResult.Ok -> documentsState.value = ContentState.Ready(res.value)
                 is ApiResult.Err -> documentsState.value = ContentState.Error(res.message)
             }
@@ -61,14 +68,19 @@ class NotesViewModel(private val container: AppContainer) : ViewModel() {
 
     fun closeDocument() {
         selectedDocumentId.value = null
+        documentJob?.cancel()
+        documentJob = null
     }
 
     fun loadDocument(id: String) {
-        viewModelScope.launch {
-            documentState.value = ContentState.Loading
-            when (val res = repo.fetchYearDocument(id)) {
-                is ApiResult.Ok -> documentState.value = ContentState.Ready(res.value)
-                is ApiResult.Err -> documentState.value = ContentState.Error(res.message)
+        documentJob?.cancel()
+        documentState.value = ContentState.Loading
+        documentJob = viewModelScope.launch {
+            val res = repo.fetchYearDocument(id)
+            if (selectedDocumentId.value != id) return@launch
+            documentState.value = when (res) {
+                is ApiResult.Ok -> ContentState.Ready(res.value)
+                is ApiResult.Err -> ContentState.Error(res.message)
             }
         }
     }

@@ -95,5 +95,7 @@ data class RemoteLectureDto(
 data class HealthInfo(
     val status: String,
     val latencyMs: Long,
-    val raw: String
+    val raw: String,
+    val seedYear: Int? = null,
+    val subjectCount: Int? = null
 )

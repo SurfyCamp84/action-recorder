@@ -19,10 +19,13 @@
       <tr><th>Version</th><td>{{ info.version }}</td></tr>
       <tr><th>Data directory</th><td class="mono">{{ info.data_dir }}</td></tr>
       <tr><th>Database</th><td class="mono">{{ info.db_url }}</td></tr>
-      <tr><th>Notes model</th><td>{{ info.model }} (effort {{ info.effort }})</td></tr>
+      <tr><th>Notes model</th><td>{{ info.model }} (effort {{ info.effort }}){% if not info.model_ok %} <span class="badge error">env differs from required {{ info.allowed_model }} — pipeline still uses {{ info.allowed_model }}</span>{% endif %}</td></tr>
       <tr><th>Seed year</th><td>{{ info.seed_year }}</td></tr>
       <tr><th>Groq key</th><td>{{ 'configured' if info.groq_configured else 'MISSING' }}</td></tr>
       <tr><th>OpenCode Go key</th><td>{{ 'configured' if info.opencode_configured else 'MISSING' }}</td></tr>
+      <tr><th>ffmpeg</th><td>{{ 'available' if info.ffmpeg_available else 'MISSING' }}</td></tr>
+      <tr><th>LibreOffice (PDF)</th><td>{{ 'available' if info.libreoffice_available else 'not installed — DOCX/HTML still work, PDF skipped' }}</td></tr>
+      <tr><th>Data directory writable</th><td>{{ 'yes' if info.data_dir_writable else 'NO — check permissions' }}</td></tr>
       <tr><th>Style guide</th><td class="mono">{{ info.style_path }}</td></tr>
       <tr><th>Public URL</th><td>{{ info.public_url or 'not set (Tailscale Serve URL)' }}</td></tr>
     </tbody>
@@ -58,5 +61,16 @@
     {% else %}<tr><td colspan="6" class="muted">No devices yet.</td></tr>{% endfor %}
     </tbody>
   </table>
+</div>
+
+<div class="panel">
+  <h2 style="margin-top:0">Change admin password</h2>
+  <form method="post" action="/settings/password" class="row">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div><label>Current password</label><input name="current_password" type="password" autocomplete="current-password" required></div>
+    <div><label>New password (min 8 chars)</label><input name="new_password" type="password" autocomplete="new-password" minlength="8" required></div>
+    <div><label>Confirm new password</label><input name="confirm_password" type="password" autocomplete="new-password" minlength="8" required></div>
+    <div style="flex:0"><button class="btn primary" type="submit">Change password</button></div>
+  </form>
 </div>
 {% endblock %}

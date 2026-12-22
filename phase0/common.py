@@ -14,7 +14,10 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[1]
-load_dotenv(ROOT / ".env")
+try:
+    load_dotenv(ROOT / ".env")
+except OSError:
+    pass
 
 
 def die(msg: str) -> "None":
@@ -22,8 +25,11 @@ def die(msg: str) -> "None":
     raise SystemExit(1)
 
 
-def run(cmd: list[str], *, check: bool = True) -> subprocess.CompletedProcess:
-    p = subprocess.run(cmd, capture_output=True, text=True)
+def run(cmd: list[str], *, check: bool = True, timeout: float = 900) -> subprocess.CompletedProcess:
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"command timed out after {timeout}s: {' '.join(cmd)}") from exc
     if check and p.returncode != 0:
         raise RuntimeError(f"command failed ({p.returncode}): {' '.join(cmd)}\n{p.stderr[-2000:]}")
     return p
@@ -45,7 +51,10 @@ def probe_duration(path: Path) -> float:
     return float(p.stdout.strip())
 
 
-TARGET_LUFS = float(os.environ.get("AUDIO_TARGET_LUFS", "-14"))
+try:
+    TARGET_LUFS = float(os.environ.get("AUDIO_TARGET_LUFS") or "-14")
+except ValueError:
+    TARGET_LUFS = -14.0
 TARGET_TP = -1.5
 TARGET_LRA = 11.0
 
@@ -111,13 +120,22 @@ def normalize_audio(src: Path, dst: Path, *, target_lufs: float | None = None) -
         check=False,
     )
     measured = _parse_loudnorm_json(measure.stderr or "")
-    if measured:
+
+    def _finite(value) -> bool:
+        try:
+            return math.isfinite(float(value))
+        except (TypeError, ValueError):
+            return False
+
+    measured_keys = ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")
+    if measured and all(_finite(measured.get(k)) for k in measured_keys):
         af = (
             f"{base_af}:measured_I={measured.get('input_i')}:measured_TP={measured.get('input_tp')}:"
             f"measured_LRA={measured.get('input_lra')}:measured_thresh={measured.get('input_thresh')}:"
             f"offset={measured.get('target_offset')}:linear=true"
         )
     else:
+        # Silent/near-silent audio yields -inf/NaN measurements; use a single-pass loudnorm.
         af = base_af
     run(
         [

@@ -45,6 +45,8 @@ def bootstrap(
 ) -> dict:
     year = year or config.seed_year()
     created_subjects = seed_subjects(session, year)
+    target_username = admin_username or config.admin_username()
+    admin_existed = session.scalar(select(User).where(User.username == target_username)) is not None
     admin, generated_password = ensure_admin(session, username=admin_username, password=admin_password)
     device_token = None
     if device_name:
@@ -55,6 +57,7 @@ def bootstrap(
         "subjects_created": created_subjects,
         "admin_username": admin.username,
         "admin_password": generated_password,
+        "admin_created": not admin_existed,
         "device_name": device_name,
         "device_token": device_token,
     }
@@ -104,6 +107,7 @@ def main() -> None:
             print(json.dumps(info, ensure_ascii=False))
         else:
             print(f"ADMIN_USER={info['admin_username']}")
+            print(f"ADMIN_CREATED={1 if info.get('admin_created') else 0}")
             if info.get("admin_password"):
                 print(f"ADMIN_PASSWORD={info['admin_password']}")
             if info.get("device_token"):

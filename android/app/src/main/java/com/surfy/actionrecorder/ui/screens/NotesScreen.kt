@@ -66,6 +66,7 @@ fun NotesScreen(
     val documentState by viewModel.documentState.collectAsStateWithLifecycle()
     val selectedDocId by viewModel.selectedDocumentId.collectAsStateWithLifecycle()
     val allLectures by viewModel.allLectures.collectAsStateWithLifecycle()
+    val seedYear by viewModel.seedYear.collectAsStateWithLifecycle()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -95,6 +96,7 @@ fun NotesScreen(
                     documentsState = documentsState,
                     documentState = documentState,
                     selectedDocId = selectedDocId,
+                    seedYear = seedYear,
                     onOpenDocument = viewModel::openDocument,
                     onCloseDocument = viewModel::closeDocument,
                     onRetryDocuments = { viewModel.loadDocuments() },
@@ -123,6 +125,7 @@ private fun VypiskyTab(
     documentsState: ContentState<List<DocumentSummaryDto>>,
     documentState: ContentState<YearDocumentDto>,
     selectedDocId: String?,
+    seedYear: Int,
     onOpenDocument: (String) -> Unit,
     onCloseDocument: () -> Unit,
     onRetryDocuments: () -> Unit,
@@ -141,7 +144,7 @@ private fun VypiskyTab(
                 Column(Modifier.weight(1f)) {
                     Text("Výpisky", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        "Roční dokumenty podle předmětů (2026)",
+                        "Roční dokumenty podle předmětů ($seedYear)",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -302,7 +305,9 @@ private fun HodinyTab(
     onRefresh: () -> Unit
 ) {
     val visible = remember(lectures) {
-        lectures.filter { it.serverId != null && (it.remote || it.completeSent) }
+        lectures.filter {
+            it.serverId != null && (it.remote || it.completeSent) && Formats.isDoneStatus(it.status)
+        }
     }
     val grouped = remember(visible) {
         visible.groupBy { it.subjectName.ifBlank { "Ostatní" } }

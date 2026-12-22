@@ -9,11 +9,11 @@ import time
 import traceback
 from datetime import datetime, timedelta
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 
 from . import config, pipeline, storage
 from .db import get_session_factory, init_db
-from .models import AudioSegment, Job, Lecture, Theme, ThemeLecture, YearDocument
+from .models import AudioSegment, Job, Lecture, LectureNote, Theme, ThemeLecture, YearDocument
 from .models import utcnow
 
 LEASE_MINUTES = 30
@@ -111,6 +111,8 @@ def process_job(session, job: Job) -> None:
             json.dumps(transcript, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
 
+        # Pick up a theme changed in the web UI while transcription was running.
+        session.refresh(lecture)
         # Theme: use explicit theme_id or auto-suggest from transcript.
         if lecture.theme_id:
             theme = session.get(Theme, lecture.theme_id)
@@ -169,6 +171,20 @@ def process_job(session, job: Job) -> None:
                 ) or 0
                 if remaining == 0:
                     year_doc_old = old_theme.year_document
+                    # Detach old lecture notes / unprocessed lectures before deleting the theme
+                    # (SQLite foreign keys are enforced).
+                    session.execute(
+                        update(LectureNote)
+                        .where(LectureNote.theme_id == old_theme.id)
+                        .values(theme_id=None)
+                        .execution_options(synchronize_session=False)
+                    )
+                    session.execute(
+                        update(Lecture)
+                        .where(Lecture.theme_id == old_theme.id)
+                        .values(theme_id=None)
+                        .execution_options(synchronize_session=False)
+                    )
                     session.delete(old_theme)
                     session.flush()
                     if year_doc_old is not None:

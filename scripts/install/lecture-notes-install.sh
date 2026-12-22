@@ -6,11 +6,11 @@ set -euo pipefail
 
 APP_NAME="lecture-notes"
 APP_DIR="${APP_DIR:-/opt/lecture-notes}"
-DATA_DIR="${DATA_DIR:-/var/lib/lecture-notes}"
+DATA_DIR="${DATA_DIR:-}"
 ENV_DIR="${ENV_DIR:-/etc/lecture-notes}"
 ENV_FILE="${ENV_FILE:-/etc/lecture-notes.env}"
 SERVICE_USER="${SERVICE_USER:-lecture}"
-APP_PORT="${APP_PORT:-8000}"
+APP_PORT="${APP_PORT:-}"
 INSTALL_PDF="${INSTALL_PDF:-1}"
 SKIP_APT="${SKIP_APT:-0}"
 SKIP_SYSTEMD="${SKIP_SYSTEMD:-0}"
@@ -19,13 +19,14 @@ NONINTERACTIVE="${NONINTERACTIVE:-0}"
 SOURCE_DIR="${SOURCE_DIR:-}"
 REPO_URL="${REPO_URL:-https://github.com/SurfyCamp84/action-recorder}"
 BRANCH="${BRANCH:-main}"
-ADMIN_USER="${LECTURE_NOTES_ADMIN_USER:-admin}"
+ADMIN_USER="${LECTURE_NOTES_ADMIN_USER:-}"
 ADMIN_PASSWORD="${LECTURE_NOTES_ADMIN_PASSWORD:-}"
 GROQ_API_KEY="${GROQ_API_KEY:-}"
 OPENCODE_API_KEY="${OPENCODE_API_KEY:-}"
-OPENCODE_MODEL="${OPENCODE_MODEL:-deepseek-v4.1-flash}"
-OPENCODE_REASONING_EFFORT="${OPENCODE_REASONING_EFFORT:-high}"
-AUDIO_TARGET_LUFS="${AUDIO_TARGET_LUFS:--14}"
+OPENCODE_MODEL="${OPENCODE_MODEL:-}"
+OPENCODE_BASE_URL="${OPENCODE_BASE_URL:-}"
+OPENCODE_REASONING_EFFORT="${OPENCODE_REASONING_EFFORT:-}"
+AUDIO_TARGET_LUFS="${AUDIO_TARGET_LUFS:-}"
 PUBLIC_URL="${LECTURE_NOTES_PUBLIC_URL:-}"
 DEVICE_NAME="${DEVICE_NAME:-initial-device}"
 SKIP_PIP="${SKIP_PIP:-0}"
@@ -89,6 +90,37 @@ prompt_secret() {
   fi
 }
 
+env_file_value() {
+  local key="$1"
+  if [ -f "$ENV_FILE" ]; then
+    grep -E "^${key}=" "$ENV_FILE" | head -1 | cut -d= -f2- || true
+  fi
+}
+
+# On rerun, preserve values from an existing env file unless explicitly overridden.
+if [ -f "$ENV_FILE" ]; then
+  [ -z "$DATA_DIR" ] && DATA_DIR="$(env_file_value LECTURE_NOTES_DATA_DIR)"
+  [ -z "$APP_PORT" ] && APP_PORT="$(env_file_value LECTURE_NOTES_PORT)"
+  [ -z "$ADMIN_USER" ] && ADMIN_USER="$(env_file_value LECTURE_NOTES_ADMIN_USER)"
+  [ -z "$OPENCODE_MODEL" ] && OPENCODE_MODEL="$(env_file_value OPENCODE_MODEL)"
+  [ -z "$OPENCODE_BASE_URL" ] && OPENCODE_BASE_URL="$(env_file_value OPENCODE_BASE_URL)"
+  [ -z "$OPENCODE_REASONING_EFFORT" ] && OPENCODE_REASONING_EFFORT="$(env_file_value OPENCODE_REASONING_EFFORT)"
+  [ -z "$AUDIO_TARGET_LUFS" ] && AUDIO_TARGET_LUFS="$(env_file_value AUDIO_TARGET_LUFS)"
+  [ -z "$GROQ_API_KEY" ] && GROQ_API_KEY="$(env_file_value GROQ_API_KEY)"
+  [ -z "$OPENCODE_API_KEY" ] && OPENCODE_API_KEY="$(env_file_value OPENCODE_API_KEY)"
+  [ -z "$PUBLIC_URL" ] && PUBLIC_URL="$(env_file_value LECTURE_NOTES_PUBLIC_URL)"
+fi
+DATA_DIR="${DATA_DIR:-/var/lib/lecture-notes}"
+APP_PORT="${APP_PORT:-8000}"
+ADMIN_USER="${ADMIN_USER:-admin}"
+OPENCODE_MODEL="${OPENCODE_MODEL:-deepseek-v4.1-flash}"
+OPENCODE_BASE_URL="${OPENCODE_BASE_URL:-https://opencode.ai/inference/go/openai/v1}"
+OPENCODE_REASONING_EFFORT="${OPENCODE_REASONING_EFFORT:-high}"
+AUDIO_TARGET_LUFS="${AUDIO_TARGET_LUFS:--14}"
+
+if ! [[ "$APP_PORT" =~ ^[0-9]+$ ]] || [ "$APP_PORT" -lt 1 ] || [ "$APP_PORT" -gt 65535 ]; then
+  die "APP_PORT must be an integer between 1 and 65535"
+fi
 if [ "$INSTALL_DRY_RUN" != "1" ] && [ "$(id -u)" -ne 0 ]; then
   die "must run as root"
 fi
@@ -171,20 +203,24 @@ if [ -z "$SECRET_KEY" ]; then
   SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
 fi
 
-# Preserve existing provider keys from env file if not provided
-if [ -f "$ENV_FILE" ]; then
-  [ -z "$GROQ_API_KEY" ] && GROQ_API_KEY="$(grep -E '^GROQ_API_KEY=' "$ENV_FILE" | head -1 | cut -d= -f2- || true)"
-  [ -z "$OPENCODE_API_KEY" ] && OPENCODE_API_KEY="$(grep -E '^OPENCODE_API_KEY=' "$ENV_FILE" | head -1 | cut -d= -f2- || true)"
-  [ -z "$PUBLIC_URL" ] && PUBLIC_URL="$(grep -E '^LECTURE_NOTES_PUBLIC_URL=' "$ENV_FILE" | head -1 | cut -d= -f2- || true)"
-fi
-
 log "Writing $ENV_FILE"
 if [ "$INSTALL_DRY_RUN" = "1" ]; then
-  printf '[dry-run] write %s (0600)\n' "$ENV_FILE"
+  printf '[dry-run] write %s (0600, preserving unmanaged keys)\n' "$ENV_FILE"
 else
   umask 077
-  cat > "$ENV_FILE" <<EOF
-# Lecture Notes environment — keep this file private (0600)
+  ENV_TMP="$(mktemp "${ENV_FILE}.XXXXXX")"
+  chmod 0600 "$ENV_TMP"
+  # Keep user-added/unmanaged settings (factcheck flags, upload limits, etc.) on rerun.
+  if [ -f "$ENV_FILE" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in
+        LECTURE_NOTES_DATA_DIR=*|LECTURE_NOTES_DB_URL=*|LECTURE_NOTES_SECRET_KEY=*|LECTURE_NOTES_ADMIN_USER=*|LECTURE_NOTES_PORT=*|LECTURE_NOTES_PHASE0_DIR=*|LECTURE_NOTES_STYLE_PATH=*|LECTURE_NOTES_SEED_YEAR=*|LECTURE_NOTES_PUBLIC_URL=*|GROQ_API_KEY=*|OPENCODE_API_KEY=*|OPENCODE_BASE_URL=*|OPENCODE_MODEL=*|OPENCODE_REASONING_EFFORT=*|AUDIO_TARGET_LUFS=*) continue ;;
+      esac
+      printf '%s\n' "$line" >> "$ENV_TMP"
+    done < "$ENV_FILE"
+  fi
+  cat >> "$ENV_TMP" <<EOF
+# Lecture Notes managed settings — keep this file private (0600)
 LECTURE_NOTES_DATA_DIR=$DATA_DIR
 LECTURE_NOTES_DB_URL=sqlite:///$DATA_DIR/lecture-notes.db
 LECTURE_NOTES_SECRET_KEY=$SECRET_KEY
@@ -196,11 +232,12 @@ LECTURE_NOTES_SEED_YEAR=2026
 LECTURE_NOTES_PUBLIC_URL=$PUBLIC_URL
 GROQ_API_KEY=$GROQ_API_KEY
 OPENCODE_API_KEY=$OPENCODE_API_KEY
-OPENCODE_BASE_URL=https://opencode.ai/inference/go/openai/v1
+OPENCODE_BASE_URL=$OPENCODE_BASE_URL
 OPENCODE_MODEL=$OPENCODE_MODEL
 OPENCODE_REASONING_EFFORT=$OPENCODE_REASONING_EFFORT
 AUDIO_TARGET_LUFS=$AUDIO_TARGET_LUFS
 EOF
+  mv "$ENV_TMP" "$ENV_FILE"
   chmod 0600 "$ENV_FILE"
   chown root:root "$ENV_FILE" || true
 fi
@@ -209,13 +246,13 @@ fi
 ADMIN_PASSWORD_OUT=""
 if [ -z "$ADMIN_PASSWORD" ]; then
   ADMIN_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(14))')"
-  ADMIN_PASSWORD_OUT="$ADMIN_PASSWORD"
 fi
 
 log "Initializing database and seeding 2026 subjects"
 if [ "$INSTALL_DRY_RUN" = "1" ]; then
   printf '[dry-run] cd %s/server && PYTHONPATH=. LECTURE_NOTES_DATA_DIR=%s ... venv/bin/python -m app.cli bootstrap --admin-password *** --device-name %s\n' "$APP_DIR" "$DATA_DIR" "$DEVICE_NAME"
   DEVICE_TOKEN="<dry-run-token>"
+  ADMIN_PASSWORD_OUT="<dry-run-password>"
 else
   BOOT_OUT="$(
     cd "$APP_DIR/server"
@@ -230,17 +267,27 @@ else
       --year 2026 --admin-username "$ADMIN_USER" \
       --admin-password "$ADMIN_PASSWORD" --device-name "$DEVICE_NAME"
   )"
-  echo "$BOOT_OUT" >/dev/null
   DEVICE_TOKEN="$(printf '%s\n' "$BOOT_OUT" | grep '^DEVICE_TOKEN=' | head -1 | cut -d= -f2- || true)"
-  if printf '%s\n' "$BOOT_OUT" | grep -q '^ADMIN_PASSWORD='; then
-    ADMIN_PASSWORD_OUT="$(printf '%s\n' "$BOOT_OUT" | grep '^ADMIN_PASSWORD=' | head -1 | cut -d= -f2- || true)"
+  if printf '%s\n' "$BOOT_OUT" | grep -q '^ADMIN_CREATED=1'; then
+    if printf '%s\n' "$BOOT_OUT" | grep -q '^ADMIN_PASSWORD='; then
+      ADMIN_PASSWORD_OUT="$(printf '%s\n' "$BOOT_OUT" | grep '^ADMIN_PASSWORD=' | head -1 | cut -d= -f2- || true)"
+    else
+      ADMIN_PASSWORD_OUT="$ADMIN_PASSWORD"
+    fi
   fi
+fi
+
+# Fix ownership/permissions before systemd starts the services as the unprivileged user.
+if [ "$INSTALL_DRY_RUN" != "1" ]; then
+  chown -R "$SERVICE_USER:$SERVICE_USER" "$APP_DIR" 2>/dev/null || true
+  chown -R "$SERVICE_USER:$SERVICE_USER" "$DATA_DIR" 2>/dev/null || true
+  chmod 0750 "$DATA_DIR" 2>/dev/null || true
 fi
 
 if [ "$SKIP_SYSTEMD" != "1" ]; then
   log "Installing systemd services"
   if [ "$INSTALL_DRY_RUN" = "1" ]; then
-    printf '[dry-run] write /etc/systemd/system/lecture-notes-web.service and lecture-notes-worker.service, enable --now\n'
+    printf '[dry-run] write /etc/systemd/system/lecture-notes-web.service and lecture-notes-worker.service, enable + restart\n'
   else
     cat > /etc/systemd/system/lecture-notes-web.service <<EOF
 [Unit]
@@ -288,15 +335,39 @@ MemoryMax=1300M
 [Install]
 WantedBy=multi-user.target
 EOF
-    chown -R "$SERVICE_USER:$SERVICE_USER" "$APP_DIR" || true
-    chown -R "$SERVICE_USER:$SERVICE_USER" "$DATA_DIR" || true
-    chmod 0750 "$DATA_DIR" || true
     systemctl daemon-reload
-    systemctl enable --now lecture-notes-web.service lecture-notes-worker.service
+    systemctl enable lecture-notes-web.service lecture-notes-worker.service
+    # restart also applies updated code/env/port when the installer is rerun
+    systemctl restart lecture-notes-web.service lecture-notes-worker.service
   fi
 else
   warn "SKIP_SYSTEMD=1: systemd units not installed"
 fi
+
+if [ "$SKIP_SYSTEMD" != "1" ] && [ "$INSTALL_DRY_RUN" != "1" ]; then
+  log "Waiting for web service health..."
+  health_ok=0
+  for _ in $(seq 1 30); do
+    if command -v curl >/dev/null 2>&1 && curl -fsS "http://127.0.0.1:${APP_PORT}/api/health" >/dev/null 2>&1; then
+      health_ok=1
+      break
+    fi
+    sleep 1
+  done
+  if [ "$health_ok" = "1" ]; then
+    log "Health check OK: $(curl -fsS "http://127.0.0.1:${APP_PORT}/api/health")"
+  else
+    warn "Web health check did not respond yet on port ${APP_PORT}; check: systemctl status lecture-notes-web"
+  fi
+  if systemctl is-active --quiet lecture-notes-worker.service; then
+    log "Worker service is active"
+  else
+    warn "Worker service is not active; check: systemctl status lecture-notes-worker"
+  fi
+fi
+
+HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+EFFECTIVE_URL="${PUBLIC_URL:-http://${HOST_IP:-<lxc-ip>}:$APP_PORT}"
 
 cat <<EOF
 
@@ -307,7 +378,7 @@ cat <<EOF
  Data directory: $DATA_DIR
  Environment   : $ENV_FILE (0600)
  Port          : $APP_PORT
- URL           : ${PUBLIC_URL:-http://<lxc-ip>:$APP_PORT}
+ URL           : $EFFECTIVE_URL
  Admin user    : $ADMIN_USER
  Admin password: ${ADMIN_PASSWORD_OUT:-(existing admin password unchanged)}
  Device token  : ${DEVICE_TOKEN:-(no new device token created)}

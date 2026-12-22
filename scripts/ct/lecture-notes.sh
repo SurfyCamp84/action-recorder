@@ -4,7 +4,12 @@
 # and optionally configures host-side Tailscale Serve (Tailscale runs on the Proxmox host).
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_SOURCE="${BASH_SOURCE[0]:-}"
+if [ -n "$SCRIPT_SOURCE" ]; then
+  SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_SOURCE")" && pwd)"
+else
+  SCRIPT_DIR=""
+fi
 REPO_URL="${REPO_URL:-https://github.com/SurfyCamp84/action-recorder}"
 BRANCH="${BRANCH:-main}"
 RAW_BASE="${RAW_BASE:-https://raw.githubusercontent.com/SurfyCamp84/action-recorder/main}"
@@ -20,7 +25,7 @@ TEMPLATE_STORAGE="${TEMPLATE_STORAGE:-}"
 BRIDGE="${BRIDGE:-}"
 IP="${IP:-dhcp}"
 GATEWAY="${GATEWAY:-}"
-DNS="${DNS:-1.1.1.1}"
+DNS="${DNS:-}"
 ROOT_PASSWORD="${ROOT_PASSWORD:-}"
 SSH_KEY="${SSH_KEY:-}"
 UNPRIVILEGED="${UNPRIVILEGED:-1}"
@@ -32,6 +37,13 @@ NONINTERACTIVE="${NONINTERACTIVE:-0}"
 DRY_RUN="${DRY_RUN:-0}"
 FORCE="${FORCE:-0}"
 TEMPLATE="${TEMPLATE:-}"
+
+# Temporary files are removed on any exit (including errors).
+SSH_KEY_TMP=""
+INSTALL_SCRIPT_TMP=""
+HOST_INSTALL_ENV=""
+cleanup_temps() { rm -f "${HOST_INSTALL_ENV:-}" "${SSH_KEY_TMP:-}" "${INSTALL_SCRIPT_TMP:-}"; }
+trap cleanup_temps EXIT
 
 log()  { printf '\033[1;32m[lecture-notes]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[lecture-notes]\033[0m %s\n' "$*" >&2; }
@@ -129,8 +141,14 @@ detect_template_storage() {
 
 find_template() {
   local tstore="$1"
+  local list tmpl
   if command -v pveam >/dev/null 2>&1; then
-    pveam list "$tstore" 2>/dev/null | awk '{print $1}' | grep -E 'debian-13-standard_.*_amd64\.tar\.(zst|gz)$' | head -1 || true
+    list="$(pveam list "$tstore" 2>/dev/null | awk '{print $1}' || true)"
+    tmpl="$(printf '%s\n' "$list" | grep -E 'debian-13-standard_.*_amd64\.tar\.(zst|gz)$' | head -1 || true)"
+    if [ -z "$tmpl" ]; then
+      tmpl="$(printf '%s\n' "$list" | grep -E 'debian-12-standard_.*_amd64\.tar\.(zst|gz)$' | head -1 || true)"
+    fi
+    printf '%s\n' "$tmpl"
   fi
 }
 
@@ -139,10 +157,14 @@ ensure_template() {
   local tmpl
   tmpl="$(find_template "$tstore")"
   if [ -z "$tmpl" ] && command -v pveam >/dev/null 2>&1; then
-    log "No Debian 13 template found in $tstore; refreshing template list..." >&2
+    log "No Debian 12/13 template found in $tstore; refreshing template list..." >&2
     pveam update >/dev/null 2>&1 || true
-    local avail
-    avail="$(pveam available --section system 2>/dev/null | awk '{print $2}' | grep -E '^debian-13-standard_.*_amd64\.tar\.(zst|gz)$' | head -1 || true)"
+    local avail all_avail
+    all_avail="$(pveam available --section system 2>/dev/null | awk '{print $2}' || true)"
+    avail="$(printf '%s\n' "$all_avail" | grep -E '^debian-13-standard_.*_amd64\.tar\.(zst|gz)$' | head -1 || true)"
+    if [ -z "$avail" ]; then
+      avail="$(printf '%s\n' "$all_avail" | grep -E '^debian-12-standard_.*_amd64\.tar\.(zst|gz)$' | head -1 || true)"
+    fi
     if [ -n "$avail" ]; then
       log "Downloading template $avail to $tstore..." >&2
       pveam download "$tstore" "$avail" >/dev/null 2>&1 || true
@@ -169,26 +191,30 @@ fi
 have_whiptail=0
 command -v whiptail >/dev/null 2>&1 && have_whiptail=1
 
-wt_input() { # title prompt default -> value
-  local title="$1" prompt="$2" default="${3:-}"
+wt_input() { # title prompt default -> value (Cancel keeps the default)
+  local title="$1" prompt="$2" default="${3:-}" v
   if [ "$have_whiptail" = "1" ]; then
-    whiptail --title "$title" --inputbox "$prompt" 12 68 "$default" 3>&1 1>&2 2>&3
+    if ! v="$(whiptail --title "$title" --inputbox "$prompt" 12 68 "$default" 3>&1 1>&2 2>&3)"; then
+      v="$default"
+    fi
+    printf '%s\n' "$v"
   else
-    local v
     read -r -p "$prompt [$default]: " v || true
-    echo "${v:-$default}"
+    printf '%s\n' "${v:-$default}"
   fi
 }
 
-wt_password() { # title prompt default -> value
-  local title="$1" prompt="$2" default="${3:-}"
+wt_password() { # title prompt default -> value (Cancel keeps the default)
+  local title="$1" prompt="$2" default="${3:-}" v
   if [ "$have_whiptail" = "1" ]; then
-    whiptail --title "$title" --passwordbox "$prompt" 12 68 "$default" 3>&1 1>&2 2>&3
+    if ! v="$(whiptail --title "$title" --passwordbox "$prompt" 12 68 "$default" 3>&1 1>&2 2>&3)"; then
+      v="$default"
+    fi
+    printf '%s\n' "$v"
   else
-    local v
     read -r -s -p "$prompt [leave empty to keep]: " v || true
     echo >&2
-    echo "${v:-$default}"
+    printf '%s\n' "${v:-$default}"
   fi
 }
 
@@ -277,7 +303,7 @@ EOF
         else
           IP="$(wt_input "Static IP" "CIDR, e.g. 10.0.0.50/24" "$( [ "$IP" = "dhcp" ] && echo "10.0.0.50/24" || echo "$IP" )")"
           GATEWAY="$(wt_input "Gateway" "Gateway IP, e.g. 10.0.0.1" "$GATEWAY")"
-          DNS="$(wt_input "DNS" "DNS server" "$DNS")"
+          DNS="$(wt_input "DNS" "DNS server" "${DNS:-1.1.1.1}")"
         fi
         ;;
       10)
@@ -309,14 +335,22 @@ if [ "$NONINTERACTIVE" != "1" ]; then
 fi
 
 # ---------------------------------------------------------------- validate / summary
-[[ "$CTID" =~ ^[0-9]+$ ]] || die "CT ID must be numeric"
-[[ "$CPU" =~ ^[0-9]+$ ]] || die "CPU must be numeric"
-[[ "$RAM" =~ ^[0-9]+$ ]] || die "RAM must be numeric"
-[[ "$SWAP" =~ ^[0-9]+$ ]] || die "SWAP must be numeric"
-[[ "$DISK" =~ ^[0-9]+$ ]] || die "DISK must be numeric"
-[[ "$APP_PORT" =~ ^[0-9]+$ ]] || die "APP_PORT must be numeric"
+if ! [[ "$CTID" =~ ^[0-9]+$ ]] || [ "$CTID" -lt 100 ] || [ "$CTID" -gt 999999999 ]; then die "CT ID must be an integer >= 100"; fi
+[[ "$CT_HOSTNAME" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,62}$ ]] || die "hostname must be 1-63 letters, digits or hyphens"
+if ! [[ "$CPU" =~ ^[0-9]+$ ]] || [ "$CPU" -lt 1 ] || [ "$CPU" -gt 64 ]; then die "CPU must be an integer between 1 and 64"; fi
+if ! [[ "$RAM" =~ ^[0-9]+$ ]] || [ "$RAM" -lt 512 ] || [ "$RAM" -gt 131072 ]; then die "RAM must be between 512 and 131072 MB"; fi
+if ! [[ "$SWAP" =~ ^[0-9]+$ ]] || [ "$SWAP" -gt 65536 ]; then die "SWAP must be between 0 and 65536 MB"; fi
+if ! [[ "$DISK" =~ ^[0-9]+$ ]] || [ "$DISK" -lt 4 ] || [ "$DISK" -gt 4096 ]; then die "DISK must be between 4 and 4096 GB"; fi
+if ! [[ "$APP_PORT" =~ ^[0-9]+$ ]] || [ "$APP_PORT" -lt 1 ] || [ "$APP_PORT" -gt 65535 ]; then die "APP_PORT must be an integer between 1 and 65535"; fi
 [ -n "$STORAGE" ] || die "STORAGE is empty"
+[ -n "$TEMPLATE_STORAGE" ] || die "TEMPLATE_STORAGE is empty"
 [ -n "$BRIDGE" ] || die "BRIDGE is empty"
+if [ "$IP" != "dhcp" ]; then
+  [[ "$IP" =~ ^[0-9A-Fa-f:.]+/[0-9]{1,3}$ ]] || die "static IP must be CIDR, e.g. 10.0.0.50/24"
+  [ -n "$GATEWAY" ] || die "GATEWAY is required for a static IP"
+  [[ "$GATEWAY" =~ ^[0-9A-Fa-f:.]+$ ]] || die "GATEWAY must be an IP address"
+  [ -n "$DNS" ] || DNS="1.1.1.1"
+fi
 
 if [ "$DRY_RUN" != "1" ]; then
   if pct status "$CTID" >/dev/null 2>&1; then
@@ -350,7 +384,7 @@ if [ "$DRY_RUN" != "1" ]; then
     if [ -n "$TEMPLATE" ]; then
       TEMPLATE_REF="$TEMPLATE"
     else
-      die "No Debian 13 template available in $TEMPLATE_STORAGE and auto-download failed. Download one with 'pveam update && pveam available --section system | grep debian-13' then pveam download $TEMPLATE_STORAGE <template>."
+      die "No Debian 12/13 template available in $TEMPLATE_STORAGE and auto-download failed. Download one with 'pveam update && pveam available --section system | grep debian-1' then pveam download $TEMPLATE_STORAGE <template>."
     fi
   fi
   if [[ "$TEMPLATE_REF" != */* ]]; then TEMPLATE_REF="${TEMPLATE_STORAGE}:vztmpl/${TEMPLATE_REF}"; fi
@@ -393,9 +427,10 @@ pct_args=(
 )
 [ -n "$DNS" ] && pct_args+=(--nameserver "$DNS")
 if [ -n "$SSH_KEY" ]; then
-  keyfile="$(mktemp)"
-  printf '%s\n' "$SSH_KEY" > "$keyfile"
-  pct_args+=(--ssh-public-keys "$keyfile")
+  SSH_KEY_TMP="$(mktemp)"
+  chmod 0600 "$SSH_KEY_TMP"
+  printf '%s\n' "$SSH_KEY" > "$SSH_KEY_TMP"
+  pct_args+=(--ssh-public-keys "$SSH_KEY_TMP")
 elif [ -n "$ROOT_PASSWORD" ]; then
   pct_args+=(--password "$ROOT_PASSWORD")
 else
@@ -404,7 +439,7 @@ else
 fi
 
 pct create "${pct_args[@]}"
-[ -n "${keyfile:-}" ] && rm -f "$keyfile"
+if [ -n "$SSH_KEY_TMP" ]; then rm -f "$SSH_KEY_TMP"; SSH_KEY_TMP=""; fi
 
 log "Starting CT $CTID"
 pct start "$CTID"
@@ -423,18 +458,21 @@ done
 
 # get install script (prefer local repo if present)
 install_script=""
-if [ -f "$SCRIPT_DIR/../install/lecture-notes-install.sh" ]; then
+if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/../install/lecture-notes-install.sh" ]; then
   install_script="$SCRIPT_DIR/../install/lecture-notes-install.sh"
 else
-  install_script="$(mktemp)"
+  INSTALL_SCRIPT_TMP="$(mktemp)"
+  install_script="$INSTALL_SCRIPT_TMP"
   curl -fsSL "$RAW_BASE/scripts/install/lecture-notes-install.sh" -o "$install_script"
 fi
 log "Copying installer into CT"
 pct push "$CTID" "$install_script" /root/lecture-notes-install.sh
 pct exec "$CTID" -- chmod 0755 /root/lecture-notes-install.sh
 
-# Write installer env inside CT (keys passed via file, not argv)
+# Write installer env inside CT (keys passed via a private temp file, not argv)
 log "Writing installer configuration inside CT"
+HOST_INSTALL_ENV="$(mktemp /tmp/lecture-notes-install.XXXXXX.env)"
+chmod 0600 "$HOST_INSTALL_ENV"
 {
   echo "REPO_URL=$REPO_URL"
   echo "BRANCH=$BRANCH"
@@ -443,17 +481,22 @@ log "Writing installer configuration inside CT"
   echo "OPENCODE_API_KEY=$OPENCODE_API_KEY"
   echo "NONINTERACTIVE=1"
   echo "INSTALL_PDF=1"
-} > /tmp/lecture-notes-install.env
-pct push "$CTID" /tmp/lecture-notes-install.env /root/lecture-notes-install.env
+} > "$HOST_INSTALL_ENV"
+pct push "$CTID" "$HOST_INSTALL_ENV" /root/lecture-notes-install.env
 pct exec "$CTID" -- chmod 0600 /root/lecture-notes-install.env
-rm -f /tmp/lecture-notes-install.env
+rm -f "$HOST_INSTALL_ENV"
+HOST_INSTALL_ENV=""
 
 log "Installing Lecture Notes inside CT $CTID (this takes a few minutes)..."
-install_out="$(pct exec "$CTID" -- bash -c 'set -a; . /root/lecture-notes-install.env; set +a; bash /root/lecture-notes-install.sh' 2>&1)" || {
+if ! install_out="$(pct exec "$CTID" -- bash -c 'set -a; . /root/lecture-notes-install.env; set +a; bash /root/lecture-notes-install.sh' 2>&1)"; then
   printf '%s\n' "$install_out"
+  # Never leave the temporary key file behind, even on failure.
+  pct exec "$CTID" -- rm -f /root/lecture-notes-install.env /root/lecture-notes-install.sh 2>/dev/null || true
   die "installation inside CT failed"
-}
+fi
 printf '%s\n' "$install_out"
+# Remove temporary install config/script (contains keys) from the container
+pct exec "$CTID" -- rm -f /root/lecture-notes-install.env /root/lecture-notes-install.sh 2>/dev/null || true
 
 # get LXC IP
 lxc_ip=""
@@ -464,17 +507,30 @@ else
 fi
 [ -n "$lxc_ip" ] || warn "could not determine LXC IP automatically"
 
-url="http://${lxc_ip:-<lxc-ip>}:$APP_PORT"
-if [ "$TAILSCALE_SERVE" = "1" ] && command -v tailscale >/dev/null 2>&1 && [ -n "$lxc_ip" ]; then
-  log "Configuring host Tailscale Serve → $url"
-  if tailscale serve --bg "http://${lxc_ip}:${APP_PORT}"; then
-    ts_url="$(tailscale serve status 2>/dev/null | grep -Eo 'https://[^ ]+' | head -1 || true)"
-    [ -n "$ts_url" ] && url="$ts_url"
-  else
-    warn "tailscale serve failed; run manually: tailscale serve --bg http://${lxc_ip}:${APP_PORT}"
+url=""
+if [ -n "$lxc_ip" ]; then
+  url="http://${lxc_ip}:${APP_PORT}"
+  if [ "$TAILSCALE_SERVE" = "1" ] && command -v tailscale >/dev/null 2>&1; then
+    log "Configuring host Tailscale Serve → $url"
+    if tailscale serve --bg "http://${lxc_ip}:${APP_PORT}"; then
+      ts_url="$(tailscale serve status 2>/dev/null | grep -Eo 'https://[^ ]+' | head -1 || true)"
+      [ -n "$ts_url" ] && url="$ts_url"
+    else
+      warn "tailscale serve failed; run manually: tailscale serve --bg http://${lxc_ip}:${APP_PORT}"
+    fi
+  elif [ "$TAILSCALE_SERVE" = "1" ]; then
+    warn "Tailscale not found on host; run manually after install: tailscale serve --bg http://${lxc_ip}:${APP_PORT}"
   fi
 elif [ "$TAILSCALE_SERVE" = "1" ]; then
-  warn "Tailscale not found on host; run manually after install: tailscale serve --bg http://${lxc_ip}:${APP_PORT}"
+  warn "Could not determine LXC IP; skipping host Tailscale Serve. Run manually once known: tailscale serve --bg http://<lxc-ip>:${APP_PORT}"
+fi
+
+# Store the effective public URL in the container env (shown in Settings/health)
+if [ -n "$url" ]; then
+  pct exec "$CTID" -- bash -c "sed -i 's|^LECTURE_NOTES_PUBLIC_URL=.*|LECTURE_NOTES_PUBLIC_URL=${url}|' /etc/lecture-notes.env && systemctl restart lecture-notes-web" 2>/dev/null || warn "could not update LECTURE_NOTES_PUBLIC_URL inside CT"
+fi
+if [ "$IP" = "dhcp" ] && [ "$TAILSCALE_SERVE" = "1" ] && [ -n "$url" ]; then
+  warn "LXC uses DHCP: set a static IP or DHCP reservation so the host Tailscale Serve target ($url) stays valid after reboot."
 fi
 
 cat <<EOF
@@ -483,7 +539,7 @@ cat <<EOF
  Lecture Notes LXC installed
 ============================================================
  Container : CT $CTID ($CT_HOSTNAME)
- URL       : $url
+ URL       : ${url:-<could not determine — set LECTURE_NOTES_PUBLIC_URL in /etc/lecture-notes.env>}
 ${ROOT_PASSWORD_GENERATED:+ LXC root password: $ROOT_PASSWORD_GENERATED}
 ============================================================
 Save the admin password and device token printed above — they are shown once.

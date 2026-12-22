@@ -77,7 +77,7 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
     fun retry(localId: String) {
         viewModelScope.launch {
             repo.retryLecture(localId)
-            message.value = "Odesílám znovu…"
+            message.value = "Spouštím znovu…"
         }
     }
 
