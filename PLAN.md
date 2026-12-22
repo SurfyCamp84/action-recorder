@@ -1,6 +1,6 @@
 # Action Recorder — Plan
 
-Status: v0.6.1 — Phase 0 approved; Phase 1 server/worker/UI/installers + Android APK built & verified; ready for install/test
+Status: v0.6.0 — Phase 0 approved; Phase 1 server/worker/UI/installers built & tested; Android source + debug APK built (real-device and real-Proxmox verification pending)
 Last updated: 2026-12-22
 Owner: personal project
 Project folder: `/root/projects/Action Recorder - (school-meeting note taking recorder app)`
@@ -368,7 +368,7 @@ A 90-minute Czech lecture is ~15–25k tokens. Use **map-reduce**, not one giant
 4. Run **web fact-check**, then **compose** once on the merged analysis, then the **quality report → editor merge pass**.
 5. Render the final year/theme document from the verified JSON.
 
-Phase 0 uses the full transcript for the 15-minute sample; the server extends the analysis stage to chunked map-reduce for long lectures. **Chunked 90-minute map-reduce is not implemented/tested yet** — it is a Phase 1 item and must be verified on a real long lecture.
+Phase 0 uses the full transcript for the 15-minute sample; the server extends the analysis stage to chunked map-reduce for long lectures (`phase0/notes.py` `_split_transcript_chunks` / `_merge_analyses`, unit-tested in `server/tests/test_pipeline_units.py`). **Chunked analysis map-reduce is implemented but not yet verified on a real 90-minute lecture** — only the 14-minute sample has been processed end-to-end so far; validate on a real long lecture in Phase 2/3.
 
 ### JSON shapes
 
@@ -664,9 +664,9 @@ Idempotency: `Idempotency-Key` on POSTs; audio dedupe by SHA-256.
 
 | Phase | Deliverable | Exit criteria | Estimate |
 |---|---|---|---|
-| **0. Quality spike** | Plain recorder + Python CLI: Groq → web factcheck → multi-pass pure notes (analysis → draft → quality report → editor merge) → Markdown/HTML/DOCX/PDF year document with bigger themes, per-theme summary and one exam section at the end; loud audio normalization | **User approved v3 output (2026-12-22).** Remaining for Phase 1: 90-min chunked map-reduce, finalized per-lecture snapshot for Hodiny, theme version history | 1–2 weekends |
-| **1. Server + review UI** | FastAPI + SQLite + worker + upload + chunked Groq + transcript + notes + DOCX + yearly subject documents (themes merge incrementally, theme summary + single `K testu` at end, version history/rollback) + **Hodiny** lecture review tab (finalized per-lecture pure notes by subject) + chunked map-reduce for 90-min lectures + web review queue + TUI one-line Proxmox installer (CPU/RAM/swap/disk settings) + portable Debian/Ubuntu install script | Installer creates a working LXC with the chosen settings; core script works on a plain Debian CT/VM; 10 lectures (including a 90-min one) processed unattended and merged into yearly docs; Hodiny tab shows previous lecture notes only; failures recover; user can review/correct | 2–4 weeks |
-| **2. Android recorder** | Compose FGS recorder, 5-min ADTS segments, Room, WorkManager upload, status | 20 real sessions; no lost lecture; uploads recover | 2–3 weeks |
+| **0. Quality spike** | Plain recorder + Python CLI: Groq → web factcheck → multi-pass pure notes (analysis → draft → quality report → editor merge) → Markdown/HTML/DOCX/PDF year document with bigger themes, per-theme summary and one exam section at the end; loud audio normalization | **User approved v3 output (2026-12-22).** Delivered in Phase 1: 90-min chunked map-reduce (implemented + unit-tested), finalized per-lecture snapshot for Hodiny, theme version history | 1–2 weekends |
+| **1. Server + review UI** | FastAPI + SQLite + worker + upload + chunked Groq + transcript + notes + DOCX + yearly subject documents (themes merge incrementally, theme summary + single `K testu` at end, version history/rollback) + **Hodiny** lecture review tab (finalized per-lecture pure notes by subject) + chunked map-reduce for 90-min lectures + web review queue + TUI one-line Proxmox installer (CPU/RAM/swap/disk settings) + portable Debian/Ubuntu install script | **Built & tested (2026-12-22):** 12 server tests pass; real e2e on the 14-min sample passed; portable install tested in a temp prefix; CT/portable/update dry-runs + shellcheck clean. Remaining: real Proxmox LXC install on the homelab + host Tailscale Serve; 10 lectures (including a real 90-min one) processed unattended and merged into yearly docs | 2–4 weeks |
+| **2. Android recorder** | Compose FGS recorder, 5-min ADTS segments, Room, WorkManager upload, status | **Source complete + debug APK built (2026-12-22, 36.4 MB)**; remaining: real-device verification on the Galaxy A52 (2-hour screen-off, Doze, calls, ADTS support, 20 real sessions, no lost lecture; uploads recover) | 2–3 weeks |
 | **3. Style + exam flags** | Style guide/template, keyterms, map-reduce notes, verified flags, theme-level exam consolidation, teacher/subject metadata | Notes match style well enough; flags are evidence-backed; `K testu` updates correctly per theme | 1–2 weeks |
 | **4. Phone viewer** | Read-only yearly subject docs + Hodiny lecture review tab in the app (per-lecture pure notes, previous-lecture shortcut), playback, status, optional ntfy | User can review a previous lecture and the big theme doc on the phone | 1 week |
 | **5. Optional diarization** | ElevenLabs Scribe or pyannote, speaker review, teacher profile | Only if notes are polluted by student talk; measurable improvement | 2–4 weeks |
@@ -702,7 +702,7 @@ Idempotency: `Idempotency-Key` on POSTs; audio dedupe by SHA-256.
 11. **AI merging into existing notes can drift or lose old content.** Each merge rewrites the theme doc; a bad pass could drop an older fact or distort wording. Mitigation: editor gets existing theme as immutable baseline, quality gate + diff checks, immutable per-lecture snapshots, version history (`theme_versions`) with rollback, and no silent overwrite; only the affected theme is merged, not the whole year doc.
 12. **Theme docs grow across the semester.** A theme with many lectures grows in tokens and merge cost. Mitigation: keep theme JSON compact, merge only the affected theme, use chunked analysis and optional section-wise merge for very large themes; keep per-lecture snapshots as fallback.
 13. **Two notes views must stay separate.** Hodiny tab must show only finalized per-lecture pure notes (no exam/test/summary/merged content), while the yearly doc shows merged theme notes + summary + `K testu`. Mitigation: separate `lecture_notes` snapshot and `themes` tables/APIs; tests assert exam/summary data never leaks into Hodiny output.
-14. **Long-lecture map-reduce is not tested yet.** Phase 0 verified only the 14-min sample; a 90-min transcript needs chunked analysis + merge and must be validated on a real long lecture in Phase 1. Mitigation: keep chunk boundaries silence-aware, merge entities by canonical name, quality-gate the final theme doc, keep per-lecture snapshots as fallback.
+14. **Long-lecture map-reduce is implemented but not yet validated on real audio.** Only the 14-min sample has been processed end-to-end; a real 90-min transcript still needs end-to-end validation of chunked analysis + merge. Mitigation: keep chunk boundaries silence-aware, merge entities by canonical name, quality-gate the final theme doc, keep per-lecture snapshots as fallback.
 15. **Scope.** Two apps + pipeline is a lot. Phase 0/1 first; the phone app last.
 
 ### Effort estimate
@@ -717,7 +717,7 @@ Idempotency: `Idempotency-Key` on POSTs; audio dedupe by SHA-256.
 
 ## 13. Open questions
 
-**Resolved 2026-12-22:** year+subject granularity confirmed; Hodiny = pure lecture notes only (no Shrnutí/K testu/merged content); subject/teacher seed list received (Appendix A, main teacher only); custom TUI installer where user sets homelab values themselves; Tailscale on Proxmox host; Phase 0 v3 notes approved; **seed only 2026**; **subject selected at recording start** routes the lecture into its year+subject doc (theme auto-suggested/confirmed in review); **docs live on the homelab filesystem** (`/var/lib/lecture-notes/documents/...`) and the app accesses them via API.
+**Resolved 2026-12-22:** year+subject granularity confirmed; Hodiny = pure lecture notes only (no Shrnutí/K testu/merged content); subject/teacher seed list received (Appendix A, main teacher only); custom TUI installer where user sets homelab values themselves; Tailscale on Proxmox host; Phase 0 v3 notes approved; **seed only 2026**; **subject selected at recording start** routes the lecture into its year+subject doc (theme auto-suggested/confirmed in review); **docs live on the homelab filesystem** (`/var/lib/lecture-notes/documents/...`) and the app accesses them via API; **Android debug APK built** on the main PC (36.4 MB, `android/ActionRecorder-debug.apk`, runtime test pending).
 
 Still open:
 

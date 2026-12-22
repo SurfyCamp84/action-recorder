@@ -1,6 +1,6 @@
 # Action Recorder — Progress
 
-Status: v0.6.1 — Phase 1 server/worker/UI/installers + Android APK built & verified; ready for install/test
+Status: v0.7.0 — Phase 0 approved; Phase 1 server/worker/UI/installers built & tested (12 tests, real 14-min e2e); Android source + debug APK built & verified (device runtime test + real Proxmox install pending)
 Last updated: 2026-12-22
 Plan: `PLAN.md`
 
@@ -92,12 +92,12 @@ Plan: `PLAN.md`
 
 ## 3. Current state
 
-- `PLAN.md` at v0.6.1; two apps, speaker labeling deferred, **Phase 0 approved** (2026-12-22); **Phase 1 server + worker + web UI + installers built & tested**; **Android debug APK built & verified** (`android/ActionRecorder-debug.apk`, 37 MB). Plan includes yearly **year+subject** documents built incrementally by AI merge (versioned/rollback), theme-level `Shrnutí` + single `K testu` at the end expanded as lectures arrive, and a separate **Hodiny** tab with per-lecture pure notes only, grouped by subject.
+- `PLAN.md` at v0.6.0; two apps, speaker labeling deferred, **Phase 0 approved** (2026-12-22), **Phase 1 server/worker/UI/installers built & tested**, **Android debug APK built & verified** (2026-12-22). Plan includes yearly **year+subject** documents built incrementally by AI merge (versioned/rollback), theme-level `Shrnutí` + single `K testu` at the end expanded as lectures arrive, and a separate **Hodiny** tab with per-lecture pure notes only, grouped by subject.
 - Subject/teacher seed list received from the school app (14 subjects, PLAN Appendix A). Rule: when multiple teachers are listed, keep only the main/first teacher; other teachers are speakers/labs and are ignored. Seed only year **2026**.
 - Recording flow: user selects the **předmět** when starting the recording; that routes the lecture into the matching year+subject document. Bigger theme is auto-suggested from the transcript and confirmed/edited in the review UI before merge.
 - Documents live on the homelab filesystem (`/var/lib/lecture-notes/documents/...`) with SQLite metadata; web UI and Android app access them via the REST API.
 - Tailscale runs on the Proxmox host (host `tailscale serve` → LXC:8000); installer is a custom TUI where the user sets all homelab values; no host-specific values hard-coded.
-- Phase 1 now stores the finalized per-lecture pure-notes snapshot (editor `lecture_sections` → `lecture.json`/`lecture_notes`) and theme version history; reprocess/theme-move rebuilds themes from stored lecture notes without duplicates.
+- Phase 0 CLI stores `lecture.json` from the compose draft and the merged theme doc; the Phase 1 server stores the finalized per-lecture pure-notes snapshot for the Hodiny tab + immutable theme versions with rollback (editor pass outputs both `lecture_sections` and merged theme `sections`/`summary`/`exam`).
 - `phase0/` scripts: `common.py`, `transcribe.py`, `notes.py` (analysis → factcheck → compose → quality → editor merge → verify), `quality.py` (deterministic checks), `factcheck.py` (web fact-check), `render.py`, `pipeline.py`, `style_guide.md`, `requirements.txt`, `README.md`.
 - `.env` exists with mode 600 and is git-ignored; `OPENCODE_MODEL=deepseek-v4.1-flash`, `OPENCODE_REASONING_EFFORT=high`, `AUDIO_TARGET_LUFS=-14`; keys tested; no keys in git.
 - Sample and style PDF are stored under `samples/` (git-ignored). Tools installed: ffmpeg, pandoc, pip, venv, requests, python-docx, python-dotenv, LibreOffice Writer 24.2, fonts-comfortaa.
@@ -126,9 +126,11 @@ Plan: `PLAN.md`
 
 ### Immediate
 
-1. **Install both apps and test** — run the one-line Proxmox LXC installer (or portable installer) on the homelab, sign in, create/copy the device token, install `android/ActionRecorder-debug.apk` on the Galaxy A52, record a real lecture, verify upload → transcript → notes → yearly theme merge → Hodiny tab.
-2. **Proxmox `free -h`** — quick check before testing the installer sizing (PVE 9.3.1 + guest list known).
-3. **Theme confirmation flow** — pipeline auto-suggests the bigger theme from the transcript; user confirms/edits in the review UI before merging into the year+subject doc.
+1. **Install on the real Proxmox host** with a throwaway CT: verify the whiptail TUI, host `tailscale serve`, systemd services (`lecture-notes-web`, `lecture-notes-worker`), seeded subjects/admin/device token, and `scripts/update.sh`. Check `free -h` first to confirm sizing.
+2. **Sideload `android/ActionRecorder-debug.apk` on the Galaxy A52** and run real-device tests: 2 h screen-off/Doze, call interruption, ADTS vs M4A fallback, offline upload queue/retry, playback, notes/Výpisky/Hodiny; fix any runtime findings.
+3. **Process one real 90-minute lecture** through the server worker to validate chunked analysis map-reduce/merge and yearly-doc rebuild on real far-field audio.
+4. **Put fresh keys into `/etc/lecture-notes.env` on the homelab** (create a long-lived OpenCode Go key; only `deepseek-v4.1-flash`) and test phone → Tailscale → server → worker end-to-end.
+5. Decide optional items: email `.docx`, audio retention, ntfy, Proxmox backups.
 
 ### Phase 0 — quality spike
 
@@ -150,11 +152,11 @@ Plan: `PLAN.md`
 
 - [x] Scaffold `server/` (FastAPI, SQLite, worker, web UI) with yearly subject documents (`year_documents`, `themes`, `theme_versions`), AI incremental theme merge, `Hodiny` per-lecture review tab, and finalized per-lecture pure-note snapshots.
 - [x] Update the notes editor pass to output both finalized per-lecture pure notes (Hodiny tab) and the merged theme doc; keep theme version history/rollback.
-- [ ] Deploy the LXC + host Tailscale Serve (`tailscale serve --bg http://<lxc-ip>:8000` on the Proxmox host) — ready for user install/test.
-- [x] Build upload + review queue + notes + DOCX.
-- [x] Write the universal installer: `scripts/ct/lecture-notes.sh` (Proxmox TUI: CPU/RAM/swap/disk/network etc.), `scripts/install/lecture-notes-install.sh` (works on plain Debian/Ubuntu), `scripts/update.sh`; dry-run/portable-install/shellcheck tested. Real Proxmox CT test still pending user install.
-- [x] Build the Android recorder and upload queue (`android/`, APK built at `android/ActionRecorder-debug.apk`).
-- [x] Add the thin phone notes/transcript viewer (Výpisky + Hodiny tabs).
+- [ ] Deploy the LXC + host Tailscale Serve (`tailscale serve --bg http://<lxc-ip>:8000` on the Proxmox host) — installers are written, shellcheck-clean and dry-run/portable tested; real Proxmox CT install still pending.
+- [x] Build upload + review queue + notes + DOCX (server tests + 14-min e2e passed).
+- [x] Write the universal installer: `scripts/ct/lecture-notes.sh` (Proxmox TUI: CPU/RAM/swap/disk/network etc.), `scripts/install/lecture-notes-install.sh` (works on plain Debian/Ubuntu), `scripts/update.sh` (shellcheck 0.10.0 + bash -n clean; CT/portable/update dry-runs exit 0; portable real install tested in a temp prefix). Still to test on a throwaway CT on the Proxmox host and a disposable Debian VM/CT.
+- [x] Build the Android recorder and upload queue (source complete; debug APK built 2026-12-22 at `android/ActionRecorder-debug.apk`, 36.40 MB; real-device testing pending).
+- [x] Add the thin phone notes/transcript viewer (Výpisky + Hodiny with previous-lecture shortcut in app source/APK; runtime verification pending).
 - [ ] Only then consider optional diarization.
 
 ---
@@ -210,13 +212,15 @@ Plan: `PLAN.md`
 
 Still open:
 
-1. **Proxmox host:** `free -h`; confirm 2 vCPU / 2 GB + 2 GB swap fits alongside current guests (PVE 9.3.1 known).
+1. **Proxmox host:** `free -h`; confirm 2 vCPU / 2 GB + 2 GB swap fits alongside current guests (PVE 9.3.1 known); real throwaway-CT install + host Tailscale Serve still pending.
 2. **Email `.docx`** required, or is web/app enough?
 3. **Audio retention:** keep for playback or delete after notes?
-4. **AAC ADTS support** on the Galaxy A52.
-5. **Sideload APK only?**
+4. **AAC ADTS support** on the Galaxy A52 — test with the built debug APK.
+5. **Sideload APK only?** Debug APK is built and included; decide whether a release-signed APK is ever needed.
 6. **Consent/school policy:** consent confirmed; confirm retention/deletion expectations and whether classmates appear.
 7. **OpenCode key expiry:** the current key is 30-day; create a fresh long-lived key on the LXC later.
+8. **Real 90-minute lecture:** validate chunked map-reduce analysis/merge end-to-end on real audio (only the 14-min sample has been processed so far).
+9. **Android runtime:** APK is compiled/signed/static-verified only; no emulator/device test yet (recording, ADTS fallback, upload queue, playback, notes viewer).
 
 ---
 
@@ -238,6 +242,7 @@ Still open:
 - **2026-12-22** — v0.4.2: final end-to-end plan review. Fixed contradictions/outdated bits: removed leftover Q&A/student-question section references; updated architecture diagram/storage path to `documents/` + `lectures/`; `subjects.glossary` → `keyterms`; aligned chunking rules with the implemented silence-aware/no-overlap cuts; clarified OpenCode fallback (stop/report, no automatic model switch); added optional LibreOffice+fonts for PDF in installer; API `POST /api/lectures` includes year + bigger theme; documented that 90-min chunked map-reduce is not yet implemented/tested (Phase 1), as are the finalized per-lecture snapshot for Hodiny and theme version history; added risk for long-lecture map-reduce; refreshed open questions to current facts (PVE 9.3.1 + guest list, keys/device/sample/style/consent confirmed) and success criteria. Plan is ready for Phase 1.
 - **2026-12-22** — v0.5.0: user answers processed — **Phase 0 v3 approved**; year+subject granularity and Hodiny pure-notes-only confirmed; subject/teacher seed list received (14 subjects, PLAN Appendix A; when multiple teachers listed, keep only the main/first teacher, others are speakers/labs and ignored); **Tailscale confirmed on the Proxmox host** (host `tailscale serve` → LXC:8000, no Tailscale/`/dev/net/tun` in LXC); custom TUI installer confirmed (user sets all homelab values themselves). Updated PLAN (network/installer/Tailscale sections, open questions, Appendix A, Phase 0 approved), README (host Tailscale diagram/stack), PROGRESS. **Ready for Phase 1 big build.**
 - **2026-12-22** — v0.5.1: seed only **2026** confirmed; recording starts by selecting the **předmět**, routing the lecture into that year+subject document; theme auto-suggested from transcript + confirmed in review UI; documents stored on homelab filesystem and accessed by app via REST API. Open questions reduced; plan ready for Phase 1 build.
+- **2026-12-22** — v0.7.0: **Android debug APK built & verified on the main PC** — installed Eclipse Temurin JDK 17.0.21.1+2 and Android SDK platform 35 / build-tools 35.0.0 locally; built via an ASCII-only directory junction (AGP rejects the non-ASCII repo path `Kódování`) → `BUILD SUCCESSFUL` (38 tasks, 3m35s) with no Kotlin compile errors (only deprecation/opt-in warnings); rebased onto remote `e94bb90` (kept its `AppRepository.kt` seed-subject retry fix) and rebuilt incrementally (56s). `android/ActionRecorder-debug.apk` = 38,164,164 bytes (36.40 MB), SHA-256 `D6FE1F50A513F92D19976568D352B60257A2FD9427F9F2C73EBD4FD14F063DB9`, package `com.surfy.actionrecorder` 1.0.0 (1), minSdk 29 / targetSdk 35, debug-signed (v2), permissions/launcher verified with `aapt2`/`apksigner`; APK included in the repo for sideloading. Final verification: server tests **12 passed** (PDF download test made conditional on LibreOffice; graceful 404 otherwise), `py_compile` on 23 files OK, `bash -n` + `shellcheck 0.10.0` clean on all 3 scripts (fixed 3 SC2015 info notes in CT root-auth helpers and install/update archive checks), CT/portable/update dry-runs exit 0. Docs updated (PLAN v0.6.0, README, android/server/scripts READMEs). Caveats: APK not runtime-tested on a phone; real Proxmox CT install + host Tailscale Serve still pending; real 90-min lecture map-reduce not yet validated; LibreOffice is absent on this PC (PDF path tested earlier on the homelab, skipped gracefully here).
 
 
 ---
@@ -265,6 +270,13 @@ Still open:
 ### Android (`android/`)
 
 - Complete native Kotlin + Jetpack Compose project (`com.surfy.actionrecorder`, Gradle 8.11.1, AGP 8.7.3, Kotlin 2.0.21): `RecordingService` (mic FGS, ADTS→M4A fallback, 5-min segments, wake lock, notification), WorkManager/OkHttp upload queue with retry/offline, Room, Media3 player, screens: Onboarding, Record (subject picker/year 2026), Library, Lecture detail (player/transcript/notes/DOCX), Notes (Výpisky + Hodiny tabs with previous-lecture shortcut), Settings; tolerant JSON parsing aligned with server API (numeric IDs, year-doc/notes shapes); `android/README.md`.
-- **APK built successfully**: `./gradlew assembleDebug` (single build, max-workers=1) → `android/ActionRecorder-debug.apk` (37 MB) + `android/app/build/outputs/apk/debug/app-debug.apk`. `aapt2 dump badging` verified package `com.surfy.actionrecorder` v1.0.0, minSdk 29, targetSdk/compileSdk 35, label "Action Recorder", all required permissions (mic/FGS/notifications/internet/wake lock/battery). Build result: BUILD SUCCESSFUL (1m 7s). Earlier CT crash was caused by two concurrent Gradle builds; no concurrent builds now. Not runtime-tested on a phone/emulator (none available).
-- Note: root `.gitignore` had `data/` which accidentally ignored `android/.../data/*.kt`; fixed to `/data/` and added `.kotlin/` ignore.
-- **2026-12-22** — v0.6.1: final build/verification — Android debug APK built successfully (37 MB, `android/ActionRecorder-debug.apk`, badging verified), `AppRepository` seed-subject retry guard committed, root `.gitignore` fixed so Android `data` package is tracked and `.kotlin/` ignored. Server tests 12/12 passing, real e2e passed, installers shellcheck/dry-run/portable-install tested. README/PROGRESS updated; ready for user install/test.
+- **Debug APK built on main PC (2026-12-22).** Installed JDK 17 (Eclipse Temurin 17.0.21.1+2) and Android SDK (`platform-tools`, `platforms;android-35`, `build-tools;35.0.0`, plus AGP-resolved `34.0.0`) locally; built with `gradlew.bat assembleDebug --no-daemon --console=plain` through an ASCII-only directory junction to `android/` because AGP 8.7.3 rejects the non-ASCII repo path (`Kódování`). Result: `BUILD SUCCESSFUL` in 3m35s (38 tasks); after rebasing onto remote commit `e94bb90` (which added the `AppRepository.kt` seed-subject retry guard: a retryable "Předmět se ještě nepodařilo spárovat se serverem" error instead of a permanent failure) the APK was rebuilt incrementally in 56s. No Kotlin compile errors — the earlier `JsonUtil.kt` type fix, `seed-*` subject-id guard, and the retry guard compiled cleanly; only deprecation/opt-in warnings (`EncryptedSharedPreferences`/`MasterKey`, `Icons.Filled.*` → AutoMirrored, `ExperimentalCoroutinesApi`). APK: `android/app/build/outputs/apk/debug/app-debug.apk` copied to `android/ActionRecorder-debug.apk` — 38,164,164 bytes (36.40 MB), SHA-256 `D6FE1F50A513F92D19976568D352B60257A2FD9427F9F2C73EBD4FD14F063DB9`; package `com.surfy.actionrecorder` 1.0.0 (1), minSdk 29 / targetSdk 35 / compileSdk 35, launchable `com.surfy.actionrecorder.ui.MainActivity`, debug-signed (APK Signature Scheme v2), permissions verified with `aapt2`/`apksigner` (`RECORD_AUDIO`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE`, `POST_NOTIFICATIONS`, `INTERNET`, `ACCESS_NETWORK_STATE`, `WAKE_LOCK`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, merged `RECEIVE_BOOT_COMPLETED`). **Not runtime-tested on a phone/emulator yet.** History: an earlier build on the 2-core/2 GB homelab CT crashed the CT when two Gradle builds ran concurrently; avoided by building only on the main PC.
+- Note: root `.gitignore` had `data/` which accidentally ignored `android/.../data/*.kt`; fixed to `/data/` and added `.kotlin/` ignore. `android/local.properties`, `android/.gradle/`, `android/.kotlin/`, `android/app/build/` are ignored; only the final APK `android/ActionRecorder-debug.apk` is committed intentionally.
+
+### Final verification (2026-12-22, main PC)
+
+- **Server tests:** `cd server && PYTHONPATH=. ../.venv/bin/pytest -q` (Python 3.12.14 venv, mocked pipeline, no API keys) → **12 passed**. Fixed `tests/test_api.py::test_upload_idempotency_and_complete`: DOCX/MD/HTML downloads are always required, while PDF download expects 200 only when `soffice`/`libreoffice` is on PATH and the documented graceful 404 otherwise (it failed on this PC only because LibreOffice is not installed).
+- **Python syntax:** `python -m py_compile` over all 23 files in `server/app`, `server/alembic`, `server/tests`, `phase0` → exit 0.
+- **Shell checks:** `bash -n` and `shellcheck 0.10.0` clean on `scripts/ct/lecture-notes.sh`, `scripts/install/lecture-notes-install.sh`, `scripts/update.sh`. Fixed 3 SC2015 info notes via `root_auth_mode`/`root_auth_label` helpers in the CT script and explicit `if` checks in install/update.
+- **Dry-runs** (LF copies in WSL Ubuntu; repo blobs are LF, Windows working tree has CRLF via `core.autocrlf=true`): `DRY_RUN=1 NONINTERACTIVE=1 CTID=107 scripts/ct/lecture-notes.sh` → exit 0; `INSTALL_DRY_RUN=1 NONINTERACTIVE=1 scripts/install/lecture-notes-install.sh` → exit 0; `APP_DIR=/tmp/fake-app DRY_RUN=1 scripts/update.sh` → exit 0.
+- **Repo hygiene:** no `.env`, API keys, samples, audio, or Gradle build intermediates staged/committed; APK is the only binary added. Remote `main` had advanced to `e94bb90` (remote debug APK + `AppRepository.kt` retry guard); local commit was rebased onto it, its code fix kept, and the APK rebuilt from the combined source so the committed binary matches HEAD.

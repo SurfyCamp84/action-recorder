@@ -5,7 +5,7 @@ A personal Czech lecture recorder + homelab notes pipeline:
 1. **Action Recorder (Android)** — native Kotlin/Compose recorder that captures a lecture with the screen off in 5-minute AAC segments, uploads them over Tailscale, and shows notes on the phone.
 2. **Lecture Notes (homelab web app)** — FastAPI + SQLite + DB-backed worker + Jinja2 UI. Receives audio, transcribes Czech with **Groq Whisper**, fact-checks via the web, generates pure notes with **DeepSeek V4.1 Flash via OpenCode Go**, merges each lecture into a persistent **yearly subject document** by bigger theme, and keeps per-lecture pure notes for the **Hodiny** review tab.
 
-**Status:** Phase 0 (quality spike) approved; Phase 1 server + worker + web UI + installers built and tested; Android debug APK built and verified at **`android/ActionRecorder-debug.apk`** (37 MB). Ready to install and test.
+**Status:** Phase 0 (quality spike) approved; Phase 1 server + worker + web UI + installers built and tested (12 server tests pass; real 14-min e2e passed); Android source complete and **debug APK built & verified** at [`android/ActionRecorder-debug.apk`](android/ActionRecorder-debug.apk) (36.4 MB, debug-signed; real-device runtime test pending).
 
 **Repo:** [SurfyCamp84/action-recorder](https://github.com/SurfyCamp84/action-recorder) · **Docs:** [PLAN.md](PLAN.md) · [PROGRESS.md](PROGRESS.md)
 
@@ -16,7 +16,7 @@ A personal Czech lecture recorder + homelab notes pipeline:
 ```text
 phase0/     Python CLI quality spike: Groq ASR + multi-pass DeepSeek notes + factcheck + renderer
 server/     FastAPI + SQLite + Alembic + DB-backed worker + Jinja2/HTMX web UI + tests
-android/    Native Kotlin/Jetpack Compose recorder + notes viewer (Gradle project)
+android/    Native Kotlin/Jetpack Compose recorder + notes viewer (Gradle project) + prebuilt debug APK (ActionRecorder-debug.apk)
 scripts/    One-line Proxmox LXC installer (whiptail TUI) + portable Debian/Ubuntu installer + update.sh
 ```
 
@@ -64,6 +64,18 @@ sudo bash scripts/update.sh
 
 ---
 
+## Android APK
+
+A prebuilt **debug** APK is included at `android/ActionRecorder-debug.apk` (36.4 MB, version 1.0.0, minSdk 29 / targetSdk 35, signed with the Android debug key — for personal sideloading only).
+
+```bash
+adb install -r android/ActionRecorder-debug.apk
+```
+
+Then enter the server URL (`https://<host>.<tailnet>.ts.net` from host Tailscale Serve, or a local `http://` address) and the device token from the web UI **Settings**. See [android/README.md](android/README.md) for the build-from-source steps, permissions, features, and known limitations.
+
+---
+
 ## Local development
 
 From the repo root (uses `.venv`):
@@ -71,8 +83,9 @@ From the repo root (uses `.venv`):
 ```bash
 .venv/bin/pip install -r server/requirements.txt
 
-# server tests (12 tests)
+# server tests (12 tests, mocked pipeline — no API keys needed; PDF test auto-adapts if LibreOffice is absent)
 cd server && PYTHONPATH=. ../.venv/bin/pytest -q
+# Windows (PowerShell): cd server; $env:PYTHONPATH='.'; ..\.venv\Scripts\python.exe -m pytest -q
 
 # run the server locally
 export LECTURE_NOTES_DATA_DIR=/tmp/lecture-notes-dev
@@ -85,7 +98,7 @@ cd server && PYTHONPATH=. ../.venv/bin/python -m app.worker --poll 2
 
 Open `http://127.0.0.1:8000`, log in as `admin` / `devpass`, create a device token in Settings. See [server/README.md](server/README.md) for API examples and environment variables.
 
-Android app: see [android/README.md](android/README.md). A prebuilt debug APK is included at **`android/ActionRecorder-debug.apk`** (37 MB, package `com.surfy.actionrecorder`, minSdk 29, targetSdk 35); install with `adb install -r android/ActionRecorder-debug.apk`. To rebuild: JDK 17 + Android SDK platform 35, `cd android && ./gradlew assembleDebug`, or open `android/` in Android Studio.
+Android app: the prebuilt debug APK is at `android/ActionRecorder-debug.apk`. To rebuild from source, see [android/README.md](android/README.md); it requires JDK 17 + Android SDK platform 35 / build-tools 35.0.0, built with `cd android && ./gradlew assembleDebug` (on Windows, build through an ASCII-only path/junction because AGP rejects non-ASCII project paths).
 
 ---
 

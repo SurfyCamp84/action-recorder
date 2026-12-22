@@ -81,6 +81,16 @@ sudo bash /path/to/scripts/update.sh
 
 Pulls the latest `main` code, updates Python dependencies, applies schema/seed, restarts services. Data, documents, env and the database are preserved. Use `DRY_RUN=1` to preview.
 
+## Checks
+
+All three scripts are LF-only and pass `bash -n` and `shellcheck` (0.10.0). Dry-runs verified:
+
+```bash
+DRY_RUN=1 NONINTERACTIVE=1 CTID=107 bash scripts/ct/lecture-notes.sh
+INSTALL_DRY_RUN=1 NONINTERACTIVE=1 bash scripts/install/lecture-notes-install.sh
+APP_DIR=/tmp/fake-app DRY_RUN=1 bash scripts/update.sh   # update needs an existing app dir
+```
+
 ## Files
 
 ```text

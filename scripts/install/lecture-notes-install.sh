@@ -137,7 +137,7 @@ else
   run curl -fsSL "$REPO_URL/archive/refs/heads/$BRANCH.tar.gz" -o "$TMP_SRC/repo.tar.gz"
   run tar -xzf "$TMP_SRC/repo.tar.gz" -C "$TMP_SRC"
   SRC="$(find "$TMP_SRC" -maxdepth 1 -type d -name 'action-recorder-*' | head -1)"
-  [ -n "$SRC" ] && [ -d "$SRC/server" ] || die "downloaded archive does not contain server/"
+  if [ -z "$SRC" ] || [ ! -d "$SRC/server" ]; then die "downloaded archive does not contain server/"; fi
 fi
 
 log "Copying application files"

@@ -37,6 +37,20 @@ log()  { printf '\033[1;32m[lecture-notes]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[lecture-notes]\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31m[lecture-notes]\033[0m %s\n' "$*" >&2; exit 1; }
 
+root_auth_mode() {
+  if [ -n "$SSH_KEY" ]; then printf 'key\n'
+  elif [ -n "$ROOT_PASSWORD" ]; then printf 'password\n'
+  else printf 'generate\n'
+  fi
+}
+
+root_auth_label() {
+  if [ -n "$SSH_KEY" ]; then printf 'SSH key\n'
+  elif [ -n "$ROOT_PASSWORD" ]; then printf 'password\n'
+  else printf 'generated password\n'
+  fi
+}
+
 usage() {
   cat <<'EOF'
 Lecture Notes — Proxmox VE LXC installer
@@ -268,7 +282,7 @@ EOF
         ;;
       10)
         local amode
-        amode="$(wt_input "Root auth" "password, key or generate" "$( [ -n "$SSH_KEY" ] && echo key || ([ -n "$ROOT_PASSWORD" ] && echo password || echo generate) )")"
+        amode="$(wt_input "Root auth" "password, key or generate" "$(root_auth_mode)")"
         case "$amode" in
           password) ROOT_PASSWORD="$(wt_password "Root password" "Root password for the LXC" "")"; SSH_KEY="" ;;
           key) SSH_KEY="$(wt_input "SSH public key" "Paste an ssh-ed25519/ssh-rsa public key" "$SSH_KEY")"; ROOT_PASSWORD="" ;;
@@ -347,7 +361,7 @@ Hostname: $CT_HOSTNAME
 CPU / RAM / Swap: $CPU vCPU / $RAM MB / $SWAP MB
 Disk / Storage: $DISK GB on $STORAGE (templates: $TEMPLATE_STORAGE)
 Bridge / Network: $BRIDGE / $net_config
-Root auth: $( [ -n "$SSH_KEY" ] && echo "SSH key" || ([ -n "$ROOT_PASSWORD" ] && echo "password" || echo "generated password") )
+Root auth: $(root_auth_label)
 Unprivileged: $UNPRIVILEGED
 App port: $APP_PORT
 Host Tailscale Serve: $TAILSCALE_SERVE

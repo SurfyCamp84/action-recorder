@@ -1,4 +1,5 @@
 import json
+import shutil
 
 from sqlalchemy import select
 
@@ -158,10 +159,17 @@ def test_upload_idempotency_and_complete(client, monkeypatch):
     theme = year_doc["themes"][0]
     assert theme["summary"] and theme["exam"]["will"] and theme["exam"]["wont"]
     assert theme["sections"][0]["heading"] == "Dziady"
-    for fmt in ("pdf", "docx", "md", "html"):
+    for fmt in ("docx", "md", "html"):
         resp = c.get(f"/api/documents/{doc['id']}/download?format={fmt}", headers=auth(token))
         assert resp.status_code == 200, (fmt, resp.text[:200])
         assert len(resp.content) > 0
+    # PDF is rendered only when LibreOffice is available; otherwise skipped gracefully.
+    pdf_resp = c.get(f"/api/documents/{doc['id']}/download?format=pdf", headers=auth(token))
+    if shutil.which("soffice") or shutil.which("libreoffice"):
+        assert pdf_resp.status_code == 200, pdf_resp.text[:200]
+        assert len(pdf_resp.content) > 0
+    else:
+        assert pdf_resp.status_code == 404
     # theme versions + restore
     versions = c.get(f"/api/themes/{theme['lectures'][0]['id'] if False else doc['themes'][0]['id']}/versions", headers=auth(token))
     # theme id is in documents listing

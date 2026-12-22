@@ -29,6 +29,10 @@ cd server
 PYTHONPATH=. ../.venv/bin/pytest -q
 ```
 
+On Windows (PowerShell): `.venv\Scripts\python.exe -m pip install -r server\requirements.txt`, then from `server/`: `$env:PYTHONPATH='.'; ..\.venv\Scripts\python.exe -m pytest -q`.
+
+Tests use a mocked pipeline and need no API keys. They pass with or without LibreOffice: DOCX/MD/HTML downloads are always asserted, and the PDF download test expects 200 when `soffice`/`libreoffice` is on PATH and the documented graceful 404 otherwise.
+
 Run the app locally:
 
 ```bash

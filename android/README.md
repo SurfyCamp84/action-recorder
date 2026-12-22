@@ -44,6 +44,28 @@ export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64   # or your JDK 17
 
 Output: `app/build/outputs/apk/debug/app-debug.apk`.
 A copy of the built debug APK is placed at `android/ActionRecorder-debug.apk`.
+The copy bundled in this repo is the debug build from 2026-12-22 (36.40 MB,
+SHA-256 `D6FE1F50A513F92D19976568D352B60257A2FD9427F9F2C73EBD4FD14F063DB9`);
+it is signed with the Android debug key and intended for personal sideloading.
+It includes the `AppRepository.kt` seed-subject retry guard (a retryable error
+while subjects are still syncing instead of a permanent failure).
+
+### Windows / non-ASCII project paths
+
+AGP 8.7.3 refuses to build when the project path contains non-ASCII characters
+(for example `...\Desktop\Kódování\...`). Keep the repo where it is and build
+through an ASCII-only directory junction (tested):
+
+```powershell
+$link = "$env:LOCALAPPDATA\AndroidTools\ar-android"
+New-Item -ItemType Junction -Path $link -Target (Resolve-Path android).Path
+cd $link
+.\gradlew.bat assembleDebug --no-daemon --console=plain
+```
+
+Outputs still land in the real `android/app/build/outputs/apk/debug/`; copy the
+APK back to `android/ActionRecorder-debug.apk`. Never run two Gradle builds at
+the same time.
 
 Release build (unsigned, minify disabled):
 
@@ -266,9 +288,10 @@ client fails fast with a Czech message when the URL/token is missing.
 
 ## 7. Limitations / notes
 
-- **No emulator/device in the build environment**: the APK is compiled and packaged
-  but not runtime-tested on a phone. Real-device verification (2-hour screen-off,
-  Doze, calls, ADTS support on the Galaxy A52) is still required.
+- **No emulator/device in the build environment**: the APK is compiled, signed,
+  and packaged but not runtime-tested on a phone. Real-device verification (2-hour
+  screen-off, Doze, calls, ADTS support on the Galaxy A52, upload queue) is still
+  required.
 - **ADTS fallback**: if a device rejects `AAC_ADTS`, segments become `.m4a`
   (`MPEG_4`). If the process is killed mid-segment, an unfinalized M4A may lack its
   index/moov atom and be unplayable; ADTS is crash-safe. Recovery registers the
@@ -296,9 +319,37 @@ client fails fast with a Czech message when the URL/token is missing.
 
 ---
 
-## 8. Build environment used for the bundled APK
+## 8. Build environment and result for the bundled APK
 
-- Ubuntu 24.04, OpenJDK 17.0.21, Gradle 8.11.1 wrapper
-- Android SDK at `/opt/android-sdk`: `platform-tools`, `platforms;android-35`,
-  `build-tools;35.0.0` (AGP also pulled `build-tools;34.0.0`)
-- Command: `./gradlew assembleDebug --no-daemon --console=plain --max-workers=1`
+- **Built:** 2026-12-22 on the main PC — Windows 11 Pro 10.0.26200, 12 logical
+  cores, 32 GB RAM
+- **JDK:** Eclipse Temurin OpenJDK 17.0.21.1+2
+  (`%USERPROFILE%\.jdks\jdk-17.0.21.1+2`)
+- **Android SDK:** `%LOCALAPPDATA%\Android\Sdk` with `platform-tools`,
+  `platforms;android-35`, `build-tools;35.0.0` (AGP also resolved
+  `build-tools;34.0.0`)
+- **Gradle:** 8.11.1 wrapper, AGP 8.7.3, Kotlin 2.0.21, KSP 2.0.21-1.0.28
+- **Command:** `gradlew.bat assembleDebug --no-daemon --console=plain` run from
+  an ASCII-only directory junction to `android/` (the repo path contains
+  `Kódování`, which AGP rejects)
+- **Result:** `BUILD SUCCESSFUL` — clean first build in 3m35s (38 tasks), then a
+  56s incremental rebuild after merging the `AppRepository.kt` seed-subject
+  retry guard; no Kotlin compile errors — only deprecation/opt-in warnings
+  (`EncryptedSharedPreferences` / `MasterKey`, `Icons.Filled.*` → AutoMirrored,
+  `ExperimentalCoroutinesApi` opt-in in ViewModels)
+- **APK:** `android/ActionRecorder-debug.apk` (copy of
+  `android/app/build/outputs/apk/debug/app-debug.apk`)
+  - Size: 38,164,164 bytes (36.40 MB)
+  - SHA-256: `D6FE1F50A513F92D19976568D352B60257A2FD9427F9F2C73EBD4FD14F063DB9`
+  - Package: `com.surfy.actionrecorder`, versionCode 1, versionName 1.0.0
+  - SDK: minSdk 29, targetSdk 35, compileSdk 35
+  - Launchable activity: `com.surfy.actionrecorder.ui.MainActivity`
+  - Signature: APK Signature Scheme v2, Android Debug certificate
+  - Permissions: `RECORD_AUDIO`, `FOREGROUND_SERVICE`,
+    `FOREGROUND_SERVICE_MICROPHONE`, `POST_NOTIFICATIONS`, `INTERNET`,
+    `ACCESS_NETWORK_STATE`, `WAKE_LOCK`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`,
+    plus WorkManager's merged `RECEIVE_BOOT_COMPLETED` and the app's
+    `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`
+  - Native libs: `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64` (from AndroidX
+    libraries)
+- **Not runtime-tested** on a device or emulator yet.

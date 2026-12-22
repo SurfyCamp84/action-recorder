@@ -51,7 +51,7 @@ else
   run curl -fsSL "$REPO_URL/archive/refs/heads/$BRANCH.tar.gz" -o "$TMP/repo.tar.gz"
   run tar -xzf "$TMP/repo.tar.gz" -C "$TMP"
   SRC="$(find "$TMP" -maxdepth 1 -type d -name 'action-recorder-*' | head -1)"
-  [ -n "$SRC" ] && [ -d "$SRC/server" ] || die "archive does not contain server/"
+  if [ -z "$SRC" ] || [ ! -d "$SRC/server" ]; then die "archive does not contain server/"; fi
 fi
 
 log "Updating application files in $APP_DIR"
