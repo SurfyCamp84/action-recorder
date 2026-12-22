@@ -1,6 +1,6 @@
 # Action Recorder — Progress
 
-Status: v0.5.0 — Phase 0 approved; final plan ready for the Phase 1 build
+Status: v0.5.1 — Phase 0 approved; seed 2026 + subject-picker recording flow confirmed; ready for Phase 1 build
 Last updated: 2026-12-22
 Plan: `PLAN.md`
 
@@ -37,6 +37,7 @@ Plan: `PLAN.md`
 | 2026-12-22 | **Subject/teacher seed list received** from school app: 14 subjects (PLAN Appendix A); when multiple teachers are listed, keep only the **main/first teacher** — others are speakers/labs and ignored | User: other teachers are speakers or labs; no notes there |
 | 2026-12-22 | **Tailscale runs on the Proxmox host**; host `tailscale serve` proxies HTTPS to the LXC (`http://<lxc-ip>:8000`); no Tailscale inside LXC, no `/dev/net/tun` | User confirmed Tailscale is on host |
 | 2026-12-22 | **Custom TUI installer:** user sets all homelab values themselves (CT ID, hostname, CPU/RAM/swap/disk, storage, bridge, network, root auth, port, host Tailscale Serve); defaults are suggestions only | User: values set according to homelab by user |
+| 2026-12-22 | **Seed only 2026** for now; recording starts by selecting the **předmět**, which routes the lecture into that year+subject document; docs stored on homelab filesystem and accessed by the app via API | User: seed only 2026; lectures picked by selecting subject when starting audio; docs on homelab |
 | 2026-12-09 | Network: Tailscale + `tailscale serve` HTTPS | No public ingress |
 | 2026-12-09 | Build order: quality spike → server/review UI → Android recorder → phone viewer → optional diarization | Prove value before building UX |
 | 2026-12-15 | Homelab app ships with a **one-line Proxmox LXC installer** (community-scripts style) | Same UX as Jellyfin/AdGuard helper scripts; installs CT, app, services, Tailscale; supports update/repair |
@@ -92,7 +93,9 @@ Plan: `PLAN.md`
 ## 3. Current state
 
 - `PLAN.md` at v0.5.0; two apps, speaker labeling deferred, **Phase 0 approved** (2026-12-22), final plan ready for Phase 1 build. Plan includes yearly **year+subject** documents built incrementally by AI merge (versioned/rollback), theme-level `Shrnutí` + single `K testu` at the end expanded as lectures arrive, and a separate **Hodiny** tab with per-lecture pure notes only, grouped by subject.
-- Subject/teacher seed list received from the school app (14 subjects, PLAN Appendix A). Rule: when multiple teachers are listed, keep only the main/first teacher; other teachers are speakers/labs and are ignored.
+- Subject/teacher seed list received from the school app (14 subjects, PLAN Appendix A). Rule: when multiple teachers are listed, keep only the main/first teacher; other teachers are speakers/labs and are ignored. Seed only year **2026**.
+- Recording flow: user selects the **předmět** when starting the recording; that routes the lecture into the matching year+subject document. Bigger theme is auto-suggested from the transcript and confirmed/edited in the review UI before merge.
+- Documents live on the homelab filesystem (`/var/lib/lecture-notes/documents/...`) with SQLite metadata; web UI and Android app access them via the REST API.
 - Tailscale runs on the Proxmox host (host `tailscale serve` → LXC:8000); installer is a custom TUI where the user sets all homelab values; no host-specific values hard-coded.
 - Phase 0 currently stores `lecture.json` from the compose draft and the merged theme doc; the planned finalized per-lecture snapshot for the Hodiny tab + theme version history are Phase 1 implementation items (editor pass should also output the finalized pure notes for just the current lecture).
 - `phase0/` scripts: `common.py`, `transcribe.py`, `notes.py` (analysis → factcheck → compose → quality → editor merge → verify), `quality.py` (deterministic checks), `factcheck.py` (web fact-check), `render.py`, `pipeline.py`, `style_guide.md`, `requirements.txt`, `README.md`.
@@ -115,7 +118,7 @@ Plan: `PLAN.md`
 - Phone: Samsung Galaxy A52, Android 14 / One UI 6.1. Android 14 FGS-mic rules apply.
 - Consent: confirmed by user; still add recording indicator + consent record + retention policy.
 - AAC ADTS support on the Samsung untested.
-- Bigger-theme mapping per lecture (e.g. which lecture belongs to `Romantismus` / `Realismus`) still to define; default is to pick/suggest the theme when recording.
+- Bigger themes are auto-suggested from the transcript and confirmed in the review UI (subject is chosen at recording start).
 
 ---
 
@@ -123,9 +126,9 @@ Plan: `PLAN.md`
 
 ### Immediate
 
-1. **Start the Phase 1 big build:** server (FastAPI + SQLite + worker), yearly subject documents + incremental AI theme merge + version history, Hodiny lecture review tab with finalized per-lecture snapshots, web review UI, and the one-line Proxmox/custom TUI installer.
+1. **Start the Phase 1 big build:** server (FastAPI + SQLite + worker), yearly subject documents for 2026 + incremental AI theme merge + version history, Hodiny lecture review tab with finalized per-lecture snapshots, web review UI, and the one-line Proxmox/custom TUI installer.
 2. **Proxmox `free -h`** — quick check before testing the installer sizing (PVE 9.3.1 + guest list known).
-3. **Bigger-theme mapping** — decide/suggest themes as lectures are recorded (e.g. `Romantismus`, `Realismus`); seed year `2026` first.
+3. **Theme confirmation flow** — pipeline auto-suggests the bigger theme from the transcript; user confirms/edits in the review UI before merging into the year+subject doc.
 
 ### Phase 0 — quality spike
 
@@ -203,19 +206,17 @@ Plan: `PLAN.md`
 
 ## 6. Open questions
 
-**Resolved 2026-12-22:** Phase 0 approved; year+subject granularity; Hodiny pure notes only; subject/teacher seed list (PLAN Appendix A, main teacher only); custom TUI installer where user sets values; Tailscale on Proxmox host.
+**Resolved 2026-12-22:** Phase 0 approved; year+subject granularity; Hodiny pure notes only; subject/teacher seed list (PLAN Appendix A, main teacher only); custom TUI installer where user sets values; Tailscale on Proxmox host; seed only 2026; subject selected at recording start routes to year+subject doc; docs stored on homelab filesystem and accessed via API.
 
 Still open:
 
 1. **Proxmox host:** `free -h`; confirm 2 vCPU / 2 GB + 2 GB swap fits alongside current guests (PVE 9.3.1 known).
-2. **Bigger-theme mapping per lecture** (which lecture belongs to which theme, e.g. Romantismus/Realismus) — pick/suggest when recording; confirm later if automatic suggestion is wanted.
-3. **Seed year(s):** start with `2026`, or also import `2025`?
-4. **Email `.docx`** required, or is web/app enough?
-5. **Audio retention:** keep for playback or delete after notes?
-6. **AAC ADTS support** on the Galaxy A52.
-7. **Sideload APK only?**
-8. **Consent/school policy:** consent confirmed; confirm retention/deletion expectations and whether classmates appear.
-9. **OpenCode key expiry:** the current key is 30-day; create a fresh long-lived key on the LXC later.
+2. **Email `.docx`** required, or is web/app enough?
+3. **Audio retention:** keep for playback or delete after notes?
+4. **AAC ADTS support** on the Galaxy A52.
+5. **Sideload APK only?**
+6. **Consent/school policy:** consent confirmed; confirm retention/deletion expectations and whether classmates appear.
+7. **OpenCode key expiry:** the current key is 30-day; create a fresh long-lived key on the LXC later.
 
 ---
 
@@ -236,3 +237,4 @@ Still open:
 - **2026-12-22** — v0.4.1: plan updated with yearly **year+subject** documents (AI merges each new lecture into its existing theme, versioned with rollback; never per-lecture docs), theme-only exam review (`K testu`) at the end of each theme expanded as lectures arrive, and a separate **Hodiny** tab grouped by subject with per-lecture pure notes only (no exam/test/summary/merged content) for reviewing the previous lecture. Added data-model tables (`lecture_notes`, `lecture_exam_flags`, `year_documents`, `themes`, `theme_versions`, `theme_lectures`), storage layout, API endpoints, UI views, phases, and risks (merge drift/rollback, theme growth, view separation). No code changes yet; Phase 1 implementation items noted.
 - **2026-12-22** — v0.4.2: final end-to-end plan review. Fixed contradictions/outdated bits: removed leftover Q&A/student-question section references; updated architecture diagram/storage path to `documents/` + `lectures/`; `subjects.glossary` → `keyterms`; aligned chunking rules with the implemented silence-aware/no-overlap cuts; clarified OpenCode fallback (stop/report, no automatic model switch); added optional LibreOffice+fonts for PDF in installer; API `POST /api/lectures` includes year + bigger theme; documented that 90-min chunked map-reduce is not yet implemented/tested (Phase 1), as are the finalized per-lecture snapshot for Hodiny and theme version history; added risk for long-lecture map-reduce; refreshed open questions to current facts (PVE 9.3.1 + guest list, keys/device/sample/style/consent confirmed) and success criteria. Plan is ready for Phase 1.
 - **2026-12-22** — v0.5.0: user answers processed — **Phase 0 v3 approved**; year+subject granularity and Hodiny pure-notes-only confirmed; subject/teacher seed list received (14 subjects, PLAN Appendix A; when multiple teachers listed, keep only the main/first teacher, others are speakers/labs and ignored); **Tailscale confirmed on the Proxmox host** (host `tailscale serve` → LXC:8000, no Tailscale/`/dev/net/tun` in LXC); custom TUI installer confirmed (user sets all homelab values themselves). Updated PLAN (network/installer/Tailscale sections, open questions, Appendix A, Phase 0 approved), README (host Tailscale diagram/stack), PROGRESS. **Ready for Phase 1 big build.**
+- **2026-12-22** — v0.5.1: seed only **2026** confirmed; recording starts by selecting the **předmět**, routing the lecture into that year+subject document; theme auto-suggested from transcript + confirmed in review UI; documents stored on homelab filesystem and accessed by app via REST API. Open questions reduced; plan ready for Phase 1 build.

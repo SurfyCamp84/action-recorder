@@ -4,7 +4,7 @@ A personal Czech lecture recorder and note-taking pipeline.
 
 Record a lecture on an Android phone with the screen off, upload it to a homelab LXC over Tailscale, transcribe it with **Groq Whisper**, generate pure notes in your own style with **DeepSeek via OpenCode Go** merged into yearly subject documents by bigger theme, and review them by year/subject/theme or by individual lecture in the Hodiny tab.
 
-**Status:** planning v0.5.0 — Phase 0 approved; final plan ready for Phase 1 build.  
+**Status:** planning v0.5.1 — Phase 0 approved; seed 2026 + subject-picker recording flow confirmed; ready for Phase 1 build.  
 **Docs:** [PLAN.md](PLAN.md) · [PROGRESS.md](PROGRESS.md)  
 **Repo:** [SurfyCamp84/action-recorder](https://github.com/SurfyCamp84/action-recorder)
 

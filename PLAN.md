@@ -1,6 +1,6 @@
 # Action Recorder — Plan
 
-Status: v0.5.0 — Phase 0 approved; final plan ready for Phase 1 build (two apps, speaker labeling deferred)
+Status: v0.5.1 — Phase 0 approved; seed 2026 + subject-picker recording flow confirmed; ready for Phase 1 build
 Last updated: 2026-12-22
 Owner: personal project
 Project folder: `/root/projects/Action Recorder - (school-meeting note taking recorder app)`
@@ -132,7 +132,7 @@ audio → ElevenLabs Scribe (ASR + diarization) ─┐
 
 ### End-to-end flow (v1)
 
-1. Phone creates a lecture record with year, subject, bigger theme, teacher, title and date.
+1. Phone creates a lecture record by selecting the **předmět (subject)** at recording start (year defaults to 2026); that routes the lecture into the matching year+subject document. Teacher comes from the subject; title/date optional; bigger theme is auto-suggested from the transcript and confirmed/edited in the review UI before merging.
 2. Phone records 5-minute AAC segments.
 3. Each segment uploads as soon as it closes; retries queue offline.
 4. Phone marks the lecture complete.
@@ -172,7 +172,7 @@ No diarization in this flow. Student questions are not a notes section in v1 (no
 
 **Screens**
 
-1. **Record** — year/subject/theme/teacher picker, record button, timer, input level, battery warning.
+1. **Record** — **předmět (subject) picker** (required; selects the year+subject document; year defaults to 2026), optional title/theme, record button, timer, input level, battery warning.
 2. **Library** — lectures grouped by subject/teacher; upload/processing status.
 3. **Lecture** — playback, transcript, per-lecture notes, retry upload, download/share DOCX. This is a **thin read-only viewer**, not a full offline library.
 4. **Notes (Phase 4 viewer)** — two tabs: **Výpisky** (yearly subject docs by bigger theme, summary + `K testu` at end) and **Hodiny** (per-subject chronological list of individual lectures; pure lecture notes only, no exam/test stuff; previous-lecture shortcut).
@@ -270,7 +270,7 @@ Use HTMX for status polling and inline actions; Alpine for small interactions. K
 |---|---|
 | `teachers` | id, name, notes, created_at |
 | `subjects` | id, name, code, teacher_id, keyterms, created_at |
-| `lectures` | id, subject_id, teacher_id, theme_id, year, title, recorded_at, duration, status, error, created_at |
+| `lectures` | id, subject_id, teacher_id, theme_id nullable (assigned/confirmed in review), year, title, recorded_at, duration, status, error, created_at |
 | `audio_segments` | id, lecture_id, index, path, sha256, duration, uploaded_at |
 | `transcripts` | id, lecture_id, model, language, version, full_text, created_at |
 | `transcript_segments` | id, transcript_id, start, end, text, speaker_label nullable, confidence |
@@ -326,6 +326,7 @@ Use UUIDs/slugs for folders; store names in the DB. Never use teacher/subject na
 - Each theme ends with (and only there):
   1. `Shrnutí` — 2–4 synthesized bullets for the whole theme, rewritten/expanded as lectures are added (not per-lecture copies).
   2. `K testu` — the **single** exam review for the theme, rebuilt/expanded from all lectures' exam cues as they arrive: groups `bude u testu` and `nebude u testu`. It appears last and only once per theme.
+- **Filing & storage:** the user picks the **předmět** when starting the recording (year defaults to 2026); that determines the year+subject document. The bigger theme is auto-suggested from the transcript and confirmed/edited in the review UI before merging. All documents live on the homelab filesystem (`/var/lib/lecture-notes/documents/{year}/{subject_slug}/…`) with metadata in SQLite; the web UI and Android app access them via the REST API (no cloud storage, no per-lecture docs on the phone).
 - **Hodiny tab (separate from the big doc):** a per-subject chronological list of individual lectures. Each lecture opens its own finalized **pure lecture notes only** (title/date/theme + sections/bullets) — no exam/test section, no theme summary, no merged content from other lectures — so the previous lecture can be quickly reviewed before the next one.
 - Artifacts per lecture: `lecture_notes` snapshot (finalized per-lecture pure notes for the Hodiny tab) and internal `exam_flags` with verbatim quote/timestamp. Per theme: `notes.json` (merged sections, summary, exam, lectures list) + version history (`theme_versions`). Per year+subject: `year.json` (themes list). The renderer produces the yearly document (`notes.md/html/docx/pdf`) and optional per-lecture downloads.
 - **Safe incremental merge:** the editor receives the existing theme doc as the immutable baseline plus the new lecture, and outputs (a) the finalized pure notes for just this lecture and (b) the updated theme doc (`sections`, `summary`, `exam`). Old theme versions are stored; any merge can be rolled back. Never silently lose existing notes.
@@ -716,18 +717,16 @@ Idempotency: `Idempotency-Key` on POSTs; audio dedupe by SHA-256.
 
 ## 13. Open questions
 
-**Resolved 2026-12-22:** year+subject granularity confirmed; Hodiny = pure lecture notes only (no Shrnutí/K testu/merged content); subject/teacher seed list received (Appendix A, main teacher only); custom TUI installer where user sets homelab values themselves; Tailscale on Proxmox host; Phase 0 v3 notes approved.
+**Resolved 2026-12-22:** year+subject granularity confirmed; Hodiny = pure lecture notes only (no Shrnutí/K testu/merged content); subject/teacher seed list received (Appendix A, main teacher only); custom TUI installer where user sets homelab values themselves; Tailscale on Proxmox host; Phase 0 v3 notes approved; **seed only 2026**; **subject selected at recording start** routes the lecture into its year+subject doc (theme auto-suggested/confirmed in review); **docs live on the homelab filesystem** (`/var/lib/lecture-notes/documents/...`) and the app accesses them via API.
 
 Still open:
 
 1. **Proxmox host:** confirm `free -h` (we know PVE 9.3.1 and guests: 100 jellyfin, 101 homeassistant VM, 102 nginxproxymanager, 103 adguard, 104 audiobookshelf, 105 n8n, 106 opencode); confirm 2 vCPU / 2 GB + 2 GB swap fits alongside them.
-2. **Bigger-theme mapping per lecture** (e.g. which lectures belong to `Romantismus` / `Realismus`): default is to pick/suggest the theme when recording; confirm later if automatic suggestion is wanted.
-3. **Which year(s) to seed** — start with `2026`, or also import `2025`?
-4. **Email `.docx`** required, or is web/app enough?
-5. **Audio retention:** keep for playback or delete after notes?
-6. **AAC ADTS support** on the Galaxy A52; test before committing.
-7. **Sideload APK only?**
-8. **Consent/school policy:** consent confirmed; confirm retention/deletion expectations and whether classmates appear.
+2. **Email `.docx`** required, or is web/app enough?
+3. **Audio retention:** keep for playback or delete after notes?
+4. **AAC ADTS support** on the Galaxy A52; test before committing.
+5. **Sideload APK only?**
+6. **Consent/school policy:** consent confirmed; confirm retention/deletion expectations and whether classmates appear.
 
 ---
 
