@@ -1,6 +1,6 @@
 # Action Recorder — Plan
 
-Status: v0.5.1 — Phase 0 approved; seed 2026 + subject-picker recording flow confirmed; ready for Phase 1 build
+Status: v0.6.1 — Phase 0 approved; Phase 1 server/worker/UI/installers + Android APK built & verified; ready for install/test
 Last updated: 2026-12-22
 Owner: personal project
 Project folder: `/root/projects/Action Recorder - (school-meeting note taking recorder app)`

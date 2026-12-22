@@ -5,7 +5,7 @@ A personal Czech lecture recorder + homelab notes pipeline:
 1. **Action Recorder (Android)** — native Kotlin/Compose recorder that captures a lecture with the screen off in 5-minute AAC segments, uploads them over Tailscale, and shows notes on the phone.
 2. **Lecture Notes (homelab web app)** — FastAPI + SQLite + DB-backed worker + Jinja2 UI. Receives audio, transcribes Czech with **Groq Whisper**, fact-checks via the web, generates pure notes with **DeepSeek V4.1 Flash via OpenCode Go**, merges each lecture into a persistent **yearly subject document** by bigger theme, and keeps per-lecture pure notes for the **Hodiny** review tab.
 
-**Status:** Phase 0 (quality spike) approved; Phase 1 server + worker + web UI + installers built and tested; Android source complete (APK build requires Android Studio/Gradle on a machine with more than 2 GB RAM — see `android/README.md`).
+**Status:** Phase 0 (quality spike) approved; Phase 1 server + worker + web UI + installers built and tested; Android debug APK built and verified at **`android/ActionRecorder-debug.apk`** (37 MB). Ready to install and test.
 
 **Repo:** [SurfyCamp84/action-recorder](https://github.com/SurfyCamp84/action-recorder) · **Docs:** [PLAN.md](PLAN.md) · [PROGRESS.md](PROGRESS.md)
 
@@ -85,7 +85,7 @@ cd server && PYTHONPATH=. ../.venv/bin/python -m app.worker --poll 2
 
 Open `http://127.0.0.1:8000`, log in as `admin` / `devpass`, create a device token in Settings. See [server/README.md](server/README.md) for API examples and environment variables.
 
-Android app: see [android/README.md](android/README.md). It requires JDK 17 + Android SDK platform 35; build with `cd android && ./gradlew assembleDebug` (on a machine with enough RAM) or open `android/` in Android Studio.
+Android app: see [android/README.md](android/README.md). A prebuilt debug APK is included at **`android/ActionRecorder-debug.apk`** (37 MB, package `com.surfy.actionrecorder`, minSdk 29, targetSdk 35); install with `adb install -r android/ActionRecorder-debug.apk`. To rebuild: JDK 17 + Android SDK platform 35, `cd android && ./gradlew assembleDebug`, or open `android/` in Android Studio.
 
 ---
 

@@ -459,7 +459,11 @@ class AppRepository(
             lecture.serverId?.let { return@withLock ApiResult.Ok(it) }
             val subjectId = resolveSubjectId(lecture)
             if (subjectId.startsWith("seed-")) {
-                return@withLock ApiResult.Err("Předmět není synchronizovaný se serverem. Zkontroluj připojení a adresu serveru v Nastavení.")
+                return@withLock ApiResult.Err(
+                    "Předmět se ještě nepodařilo spárovat se serverem (načítám předměty).",
+                    null,
+                    true
+                )
             }
             when (val res = api.createLecture(
                 localId = lecture.id,
