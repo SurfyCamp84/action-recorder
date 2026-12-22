@@ -240,6 +240,7 @@ EOF
   mv "$ENV_TMP" "$ENV_FILE"
   chmod 0600 "$ENV_FILE"
   chown root:root "$ENV_FILE" || true
+  umask 022
 fi
 
 # Choose admin password: provided or generated; bootstrap creates user only once.
