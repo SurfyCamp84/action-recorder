@@ -5,7 +5,7 @@
 
 # Lecture data, style samples, benchmark audio
 samples/
-data/
+/data/
 *.wav
 *.flac
 *.m4a
@@ -31,6 +31,7 @@ hf/
 torch/
 
 # Android
+.kotlin/
 android/.gradle/
 android/build/
 android/app/build/

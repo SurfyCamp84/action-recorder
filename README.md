@@ -1,37 +1,91 @@
 # Action Recorder
 
-A personal Czech lecture recorder and note-taking pipeline.
+A personal Czech lecture recorder + homelab notes pipeline:
 
-Record a lecture on an Android phone with the screen off, upload it to a homelab LXC over Tailscale, transcribe it with **Groq Whisper**, generate pure notes in your own style with **DeepSeek via OpenCode Go** merged into yearly subject documents by bigger theme, and review them by year/subject/theme or by individual lecture in the Hodiny tab.
+1. **Action Recorder (Android)** — native Kotlin/Compose recorder that captures a lecture with the screen off in 5-minute AAC segments, uploads them over Tailscale, and shows notes on the phone.
+2. **Lecture Notes (homelab web app)** — FastAPI + SQLite + DB-backed worker + Jinja2 UI. Receives audio, transcribes Czech with **Groq Whisper**, fact-checks via the web, generates pure notes with **DeepSeek V4.1 Flash via OpenCode Go**, merges each lecture into a persistent **yearly subject document** by bigger theme, and keeps per-lecture pure notes for the **Hodiny** review tab.
 
-**Status:** planning v0.5.1 — Phase 0 approved; seed 2026 + subject-picker recording flow confirmed; ready for Phase 1 build.  
-**Docs:** [PLAN.md](PLAN.md) · [PROGRESS.md](PROGRESS.md)  
-**Repo:** [SurfyCamp84/action-recorder](https://github.com/SurfyCamp84/action-recorder)
+**Status:** Phase 0 (quality spike) approved; Phase 1 server + worker + web UI + installers built and tested; Android source complete (APK build requires Android Studio/Gradle on a machine with more than 2 GB RAM — see `android/README.md`).
 
----
-
-## The two apps
-
-1. **Action Recorder (Android APK)** — lightweight recorder. Kotlin + Jetpack Compose, microphone foreground service, screen-off recording, 5-minute AAC segments, upload queue, later a thin notes/transcript/playback viewer.
-2. **Lecture Notes (homelab LXC)** — FastAPI + SQLite + worker + Jinja/HTMX web UI. Receives audio, transcribes with Groq, generates notes with DeepSeek, renders `.docx`, stores everything by teacher and subject, serves a review queue and the phone API.
-
-**Speaker diarization is deferred.** The teacher talks ~90% of the time, so the transcript is already mostly lecture content. Student questions go in an optional Q&A section. Optional later: ElevenLabs Scribe or pyannote.
+**Repo:** [SurfyCamp84/action-recorder](https://github.com/SurfyCamp84/action-recorder) · **Docs:** [PLAN.md](PLAN.md) · [PROGRESS.md](PROGRESS.md)
 
 ---
 
-## Pipeline
+## What's in the repo
 
 ```text
-Phone recording (5-min AAC segments)
-  → Tailscale upload
-  → LXC: ffmpeg → 16 kHz mono FLAC
-  → chunk 8–10 min → Groq Whisper large-v3
-  → merged transcript with timestamps
-  → style guide + template + 1–2 excerpts
-  → DeepSeek V4.1 Flash via OpenCode Go
-  → notes JSON → Markdown → DOCX
-  → web review queue / Android viewer / optional Gmail
+phase0/     Python CLI quality spike: Groq ASR + multi-pass DeepSeek notes + factcheck + renderer
+server/     FastAPI + SQLite + Alembic + DB-backed worker + Jinja2/HTMX web UI + tests
+android/    Native Kotlin/Jetpack Compose recorder + notes viewer (Gradle project)
+scripts/    One-line Proxmox LXC installer (whiptail TUI) + portable Debian/Ubuntu installer + update.sh
 ```
+
+## Features
+
+- **Recording (Android):** microphone foreground service (Android 14), 5-minute AAC segments (ADTS preferred, M4A fallback), wake lock, notification, segment recovery, WorkManager upload queue with retry/offline support.
+- **Recording flow:** select the **předmět** at recording start; that routes the lecture into the `2026` year+subject document. The bigger theme (e.g. `Romantismus`) is auto-suggested from the transcript and can be edited in the review UI.
+- **ASR:** Groq `whisper-large-v3`, chunked at silence into 8–10 min pieces; two-pass loudness normalization (`highpass=80` + `loudnorm` target ≈ −14 LUFS) so quiet classroom recordings are audible to ASR.
+- **Notes pipeline:** analysis (map-reduce chunks for 90-min lectures) → web factcheck (Wikipedia cs/en + DuckDuckGo fallback, cached) → compose pure notes → deterministic quality report → editor merge → verify. Only `deepseek-v4.1-flash` is used (effort `low`/`high`/`max`, default `high`); final notes content is written by the model editor pass.
+- **Yearly subject documents:** one persistent document per year+subject (`Čeština 2026`) with bigger themes; each new lecture is merged into its theme, with theme version history + rollback. Each theme ends with `Shrnutí` (2–4 bullets) and one consolidated `K testu` section (`bude u testu` / `nebude u testu`) — last and only once per theme.
+- **Hodiny tab:** per-subject chronological list of lectures; opens only that lecture's finalized pure notes (no exam/test section, no theme summary, no merged content) with previous/next lecture navigation — for reviewing the last lecture before the next one.
+- **Web UI:** review queue, lecture detail (audio player, transcript, pure notes, internal exam cues, reprocess, theme edit), Výpisky (yearly docs/themes, PDF/DOCX downloads), Hodiny, subjects, style samples, jobs, settings + device tokens.
+- **Auth/security:** Argon2 admin login + signed session cookie + CSRF; per-device bearer tokens (hashed server-side, revocable); upload size limit; path traversal protection; login rate limit.
+- **Seed data:** 14 subjects and their main teachers for 2026 (PLAN Appendix A; second teachers are speakers/labs and ignored).
+- **Installers:** Proxmox one-line whiptail TUI wrapper (user sets all homelab values; host-side Tailscale Serve; no Tailscale inside LXC) and portable Debian/Ubuntu systemd installer; `update.sh` preserves data/env.
+
+---
+
+## Quick install (homelab)
+
+### Proxmox LXC one-liner
+
+Run on the Proxmox host as root:
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/SurfyCamp84/action-recorder/main/scripts/ct/lecture-notes.sh)"
+```
+
+It opens a whiptail settings screen for CT ID, hostname, CPU/RAM/swap/disk, storage, bridge, network, root auth, app port, host-side Tailscale Serve, and optional API keys. See [scripts/README.md](scripts/README.md) for non-interactive overrides and portable install.
+
+### Portable Debian/Ubuntu (existing LXC, VM, bare metal)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/SurfyCamp84/action-recorder/main/scripts/install/lecture-notes-install.sh -o /tmp/lecture-notes-install.sh
+sudo GROQ_API_KEY=... OPENCODE_API_KEY=... bash /tmp/lecture-notes-install.sh
+```
+
+App goes to `/opt/lecture-notes`, data to `/var/lib/lecture-notes`, env to `/etc/lecture-notes.env` (0600), systemd services `lecture-notes-web` + `lecture-notes-worker`. The installer prints the admin password and initial device token once.
+
+### Update
+
+```bash
+sudo bash scripts/update.sh
+```
+
+---
+
+## Local development
+
+From the repo root (uses `.venv`):
+
+```bash
+.venv/bin/pip install -r server/requirements.txt
+
+# server tests (12 tests)
+cd server && PYTHONPATH=. ../.venv/bin/pytest -q
+
+# run the server locally
+export LECTURE_NOTES_DATA_DIR=/tmp/lecture-notes-dev
+export LECTURE_NOTES_ADMIN_PASSWORD=devpass
+cd server && PYTHONPATH=. ../.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+
+# worker (separate process)
+cd server && PYTHONPATH=. ../.venv/bin/python -m app.worker --poll 2
+```
+
+Open `http://127.0.0.1:8000`, log in as `admin` / `devpass`, create a device token in Settings. See [server/README.md](server/README.md) for API examples and environment variables.
+
+Android app: see [android/README.md](android/README.md). It requires JDK 17 + Android SDK platform 35; build with `cd android && ./gradlew assembleDebug` (on a machine with enough RAM) or open `android/` in Android Studio.
 
 ---
 
@@ -42,6 +96,7 @@ Phone recording (5-min AAC segments)
 │ Action Recorder (Android)    │
 │  FGS recording + upload      │
 │  Room + WorkManager          │
+│  Výpisky + Hodiny viewer     │
 └──────────────┬───────────────┘
                │ HTTPS over Tailscale
                ▼
@@ -52,91 +107,34 @@ Phone recording (5-min AAC segments)
 ┌─────────────────────────────────────────────┐
 │ Lecture Notes (Debian LXC — 2 vCPU / 2 GB)  │
 │                                             │
-│ FastAPI + Jinja/HTMX + REST API             │
-│ SQLite WAL + DB-backed worker               │
-│ ffmpeg → Groq Whisper (chunked)             │
-│ OpenCode Go / DeepSeek → pure notes         │
-│ styled renderer → DOCX/HTML/PDF             │
-│ yearly subject docs + Hodiny lecture tab    │
+│ FastAPI + Jinja2 UI + REST API              │
+│ SQLite WAL + Alembic + DB-backed worker     │
+│ ffmpeg loudnorm → Groq Whisper (chunked)    │
+│ OpenCode Go DeepSeek → pure notes + merge   │
+│ styled renderer → Markdown/HTML/DOCX/PDF    │
+│ documents/{year}/{subject}/... + lectures/  │
 └──────────────┬──────────────────────────────┘
                │
                ├── Web UI (review queue, Výpisky, Hodiny)
                └── Android API
 ```
 
----
-
 ## Tech stack
 
 | Layer | Choice |
 |---|---|
-| Android | Kotlin 2.x, Jetpack Compose, Material 3, Room, WorkManager, OkHttp, Media3 |
+| Android | Kotlin 2.x, Jetpack Compose Material 3, Room, WorkManager, OkHttp, Media3 ExoPlayer |
 | Recording | AAC 16 kHz mono 32 kbps, 5-minute segments; ADTS preferred, M4A fallback |
-| Homelab | Debian 13 LXC, Python 3.12/3.13, FastAPI, SQLite, DB-backed worker, Jinja2 + HTMX + Tailwind |
-| ASR | Groq Whisper large-v3 (free tier, chunked); fallbacks: Cloudflare, ElevenLabs, local Whisper |
-| Notes | DeepSeek V4.1 Flash via OpenCode Go (multi-pass pure notes: analysis → web factcheck → draft → quality report → editor merge; `reasoning_effort=low/high/max`, default `high`) |
-| Documents | Pure notes merged into one big document per year with bigger themes; each theme ends with Shrnutí + one K testu section. Markdown + HTML + DOCX via styled renderer (Comfortaa, hyphen bullets, wide margins); PDF via LibreOffice with embedded Comfortaa |
-| Network | Tailscale on the Proxmox host; host `tailscale serve` proxies to the LXC (`http://<lxc-ip>:8000`); no public ports |
+| Homelab | Debian 13 LXC, Python 3.12/3.13, FastAPI, SQLAlchemy 2.0 + Alembic, SQLite WAL, Jinja2 UI |
+| ASR | Groq Whisper large-v3 (free tier, chunked); fallbacks documented in PLAN |
+| Notes | DeepSeek V4.1 Flash via OpenCode Go; multi-pass pure notes + web factcheck + editor merge |
+| Documents | Yearly subject docs by bigger theme; Markdown/HTML/DOCX (python-docx, Comfortaa) + PDF (LibreOffice, embedded Comfortaa) |
+| Network | Tailscale on the Proxmox host; host `tailscale serve` proxies to the LXC; no public ports |
 | Hosting | Proxmox LXC, 2 vCPU / 2 GB RAM + 2 GB swap, no GPU |
-| Installer | One-line Proxmox LXC installer (community-scripts style) with TUI settings for CPU/RAM/swap/disk/network; portable Debian/Ubuntu install script |
 
----
+## Security / secrets
 
-## Install (planned)
-
-On the Proxmox host:
-
-```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/SurfyCamp84/action-recorder/main/scripts/ct/lecture-notes.sh)"
-```
-
-> The installer script is not pushed yet — this one-liner goes live in Phase 1. It opens a custom whiptail settings screen where you set all homelab values yourself: CT ID, hostname, CPU cores, RAM, swap, disk, storage, bridge, network, root password/SSH key, app port, and optional host-side Tailscale Serve (Tailscale runs on the Proxmox host).
-
-The same install script works on a plain Debian/Ubuntu LXC, VM, or bare metal host. Docker Compose is a planned later mode for VPS/NAS/other homelabs.
-
----
-
-## Roadmap
-
-| Phase | What |
-|---|---|
-| **0. Quality spike** | Plain recorder + Python CLI: Groq → multi-pass pure notes (analysis → web factcheck → draft → quality report → editor merge) → PDF/HTML/DOCX year document with bigger themes, per-theme summary and one exam section at the end. No app, no web UI. |
-| **1. Server + review UI + installer** | FastAPI, SQLite, worker, upload, chunked Groq, transcript, notes, DOCX, yearly subject documents (AI merges lectures into bigger themes; theme `Shrnutí` + single `K testu` at end; version history/rollback), **Hodiny** tab (per-lecture pure notes by subject), review queue, TUI one-line Proxmox installer (CPU/RAM/swap/disk settings), portable Debian/Ubuntu install. |
-| **2. Android recorder** | FGS recording, 5-min segments, upload queue, library/status. |
-| **3. Style + exam flags** | Style guide/template, keyterms, map-reduce notes, verified flags, teacher/subject metadata. |
-| **4. Phone viewer** | Read-only yearly subject docs + Hodiny lecture review tab (per-lecture pure notes), playback. |
-| **5. Optional diarization** | ElevenLabs Scribe or pyannote, only if student talk pollutes the notes. |
-
----
-
-## Planned layout
-
-```text
-android/    Kotlin + Jetpack Compose recorder
-server/     FastAPI + SQLite + worker + web UI
-scripts/    Proxmox one-line LXC installer + update scripts
-docs/       runbooks, style guide, deployment notes
-samples/    benchmark audio and notes (git-ignored)
-PLAN.md
-PROGRESS.md
-```
-
----
-
-## What is needed before building
-
-- 15-minute teacher recording
-- Groq API key (free tier)
-- OpenCode Go API key
-- 2–5 past notes for style
-- Teacher/subject list
-- Samsung Galaxy A52 / Android 14 — confirmed
-- Proxmox host `free -h` / `pct list` output
-- Consent/school policy for recording
-
----
-
-## Notes
-
-- No API keys, lecture audio, samples, or local models are committed. See [.gitignore](.gitignore).
-- This repository previously contained an unrelated "school meeting action log" idea. That concept is superseded by the lecture recorder described above.
+- Never commit `.env`, `/etc/lecture-notes.env`, audio samples, or keys. `.gitignore` excludes them.
+- The OpenCode Go key is only used for `deepseek-v4.1-flash`; the server refuses any other model.
+- Device tokens are stored hashed and shown once; revoke from Settings.
+- Secrets stay in `/etc/lecture-notes.env` (0600) on the homelab; the Android app only stores the server URL + device token.

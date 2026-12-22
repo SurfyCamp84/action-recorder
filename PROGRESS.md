@@ -1,6 +1,6 @@
 # Action Recorder — Progress
 
-Status: v0.5.1 — Phase 0 approved; seed 2026 + subject-picker recording flow confirmed; ready for Phase 1 build
+Status: v0.6.0 — Phase 1 server/worker/UI/installers built & tested; real e2e passed; Android source complete (APK build pending on larger machine)
 Last updated: 2026-12-22
 Plan: `PLAN.md`
 
@@ -238,3 +238,32 @@ Still open:
 - **2026-12-22** — v0.4.2: final end-to-end plan review. Fixed contradictions/outdated bits: removed leftover Q&A/student-question section references; updated architecture diagram/storage path to `documents/` + `lectures/`; `subjects.glossary` → `keyterms`; aligned chunking rules with the implemented silence-aware/no-overlap cuts; clarified OpenCode fallback (stop/report, no automatic model switch); added optional LibreOffice+fonts for PDF in installer; API `POST /api/lectures` includes year + bigger theme; documented that 90-min chunked map-reduce is not yet implemented/tested (Phase 1), as are the finalized per-lecture snapshot for Hodiny and theme version history; added risk for long-lecture map-reduce; refreshed open questions to current facts (PVE 9.3.1 + guest list, keys/device/sample/style/consent confirmed) and success criteria. Plan is ready for Phase 1.
 - **2026-12-22** — v0.5.0: user answers processed — **Phase 0 v3 approved**; year+subject granularity and Hodiny pure-notes-only confirmed; subject/teacher seed list received (14 subjects, PLAN Appendix A; when multiple teachers listed, keep only the main/first teacher, others are speakers/labs and ignored); **Tailscale confirmed on the Proxmox host** (host `tailscale serve` → LXC:8000, no Tailscale/`/dev/net/tun` in LXC); custom TUI installer confirmed (user sets all homelab values themselves). Updated PLAN (network/installer/Tailscale sections, open questions, Appendix A, Phase 0 approved), README (host Tailscale diagram/stack), PROGRESS. **Ready for Phase 1 big build.**
 - **2026-12-22** — v0.5.1: seed only **2026** confirmed; recording starts by selecting the **předmět**, routing the lecture into that year+subject document; theme auto-suggested from transcript + confirmed in review UI; documents stored on homelab filesystem and accessed by app via REST API. Open questions reduced; plan ready for Phase 1 build.
+
+
+---
+
+## 8. Phase 1 build log
+
+### Server (`server/`)
+
+- FastAPI app (`app.main:app`) with REST API + Jinja2 web UI; SQLAlchemy 2.0 + SQLite WAL + Alembic initial migration (`server/alembic`); Argon2 admin login, signed session cookie, CSRF, hashed device bearer tokens, login rate-limit, upload size limit, path traversal protection.
+- Models: `users`, `teachers`, `subjects`, `year_documents`, `themes`, `theme_versions`, `lectures`, `audio_segments`, `transcripts`, `transcript_segments`, `lecture_notes`, `lecture_exam_flags`, `theme_lectures`, `style_samples`, `jobs`, `devices`, `consent`, `settings`.
+- DB-backed worker (`app.worker`) with lease/heartbeat, `--once`/persistent modes: concat segments → loudnorm/ASR (Phase 0) → theme auto-suggest (low effort, fallback) → multi-pass notes pipeline → finalized per-lecture snapshot + theme version + rendered files; reprocess/theme-move rebuilds themes from stored lecture notes without duplicates.
+- Notes pipeline extended: chunked analysis map-reduce for long transcripts (~15–20 min chunks, entity/definition/cue merge); editor returns `lecture_sections` (finalized pure notes for Hodiny) in addition to merged theme `sections`/`summary`/`exam`; `merge_lecture_into_theme()` for safe theme rebuilds.
+- Web UI: login, review queue dashboard, lectures list/detail (audio player, transcript, pure notes, internal exam cues, reprocess, theme edit), Výpisky yearly subject docs, theme detail with version history/rollback, Hodiny per-subject lecture list + pure-notes-only lecture page with previous/next links, subjects, style samples upload, jobs, settings/device tokens.
+- Seed: 14 subjects + main teachers for 2026 (PLAN Appendix A; ignored second teachers never seeded).
+- Tests: `server/tests` — 12 passed (API auth/upload idempotency/worker processing, pure Hodiny notes, previous link, theme versions/restore, reprocess/theme-move rebuild, no-theme fallback, teachers/subjects/style samples, pipeline unit tests, web login/CSRF/device token).
+- Real end-to-end worker run on the 14-min sample (Groq + DeepSeek, high effort): 507.7 s; 92 segments / 1092 words transcript; 7 theme sections; finalized lecture notes 7 sections; summary 4; exam 3+1; quality score 24 → 0; rendered per-lecture + theme + year Markdown/HTML/DOCX/PDF files.
+
+### Installers (`scripts/`)
+
+- `scripts/install/lecture-notes-install.sh`: portable Debian/Ubuntu installer (apt packages, optional LibreOffice+Comfortaa, service user, `/opt/lecture-notes`, venv, `/etc/lecture-notes.env` 0600, Alembic init, 2026 seed, admin + initial device token, systemd web/worker units, dry-run, skip flags for testing). Tested with `SKIP_APT=1 SKIP_SYSTEMD=1` real install → exit 0, env mode 600, 14 subjects/1 user/1 device; installed app `/api/health` 200 and `/login` 200 under uvicorn.
+- `scripts/ct/lecture-notes.sh`: Proxmox host TUI wrapper (whiptail settings for CT ID/hostname/CPU/RAM/swap/disk/storage/bridge/network/root auth/port/host Tailscale Serve/optional API keys, non-interactive overrides, resource guard, Debian 13 template auto-download, CT create, installer push/run, host-side `tailscale serve --bg http://<lxc-ip>:8000`, no `/dev/net/tun` in LXC). Dry-run + `bash -n` + shellcheck clean.
+- `scripts/update.sh`: downloads latest code, updates venv, applies Alembic/seed, restarts services, preserves data/env; dry-run tested.
+- `scripts/README.md`: one-liner, non-interactive, portable install, Tailscale host notes, update.
+
+### Android (`android/`)
+
+- Complete native Kotlin + Jetpack Compose project (`com.surfy.actionrecorder`, Gradle 8.11.1, AGP 8.7.3, Kotlin 2.0.21): `RecordingService` (mic FGS, ADTS→M4A fallback, 5-min segments, wake lock, notification), WorkManager/OkHttp upload queue with retry/offline, Room, Media3 player, screens: Onboarding, Record (subject picker/year 2026), Library, Lecture detail (player/transcript/notes/DOCX), Notes (Výpisky + Hodiny tabs with previous-lecture shortcut), Settings; tolerant JSON parsing aligned with server API (numeric IDs, year-doc/notes shapes); `android/README.md`.
+- **APK not built yet.** A Gradle build on this 2-core / 2 GB container crashed the CT when two builds ran concurrently (my fault — stopped, no builds running now). Last build reached `compileDebugKotlin` with one `JsonUtil.kt` type error; that fix and the `seed-*` subject-id guard were applied, but no final rebuild/APK. Build on a bigger machine (Android Studio on main PC or a larger CT) with `cd android && ./gradlew assembleDebug`; APK output `android/app/build/outputs/apk/debug/app-debug.apk`.
+- Note: root `.gitignore` had `data/` which accidentally ignored `android/.../data/*.kt`; fixed to `/data/` and added `.kotlin/` ignore.

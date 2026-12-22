@@ -196,7 +196,7 @@ def process_job(session, job: Job) -> None:
         job.finished_at = utcnow()
         job.error = ""
         session.commit()
-    except Exception as exc:  # noqa: BLE001
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
         session.rollback()
         tb = traceback.format_exc()
         print(f"[worker] job {job.id} failed: {exc}\n{tb}", flush=True)
