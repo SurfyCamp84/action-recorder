@@ -1,6 +1,6 @@
 # Action Recorder — Plan
 
-Status: v0.4.2 — final plan review done; ready to start Phase 1 (two apps, speaker labeling deferred, Phase 0 complete)
+Status: v0.5.0 — Phase 0 approved; final plan ready for Phase 1 build (two apps, speaker labeling deferred)
 Last updated: 2026-12-22
 Owner: personal project
 Project folder: `/root/projects/Action Recorder - (school-meeting note taking recorder app)`
@@ -63,7 +63,8 @@ Two apps:
 | Document granularity | One persistent yearly document per **year + subject**; AI merges each new lecture into its existing theme (never a separate doc per lecture) |
 | Lecture review tab | Separate **Hodiny** tab: individual lecture pure notes only, grouped by subject, chronological; no exam/test section, no theme summary, no merged content |
 | Exam review | Only at the end of the whole bigger theme (`K testu`: bude / nebude u testu); AI expands/dedupes it as lectures are added; per-lecture cues stay internal metadata |
-| Network | Tailscale only; `tailscale serve` HTTPS |
+| Network | **Tailscale on the Proxmox host**; host `tailscale serve` proxies HTTPS to the LXC (`http://<lxc-ip>:8000`); no public ports |
+| Teachers | One **main teacher** per subject (first listed in the school app); when multiple teachers are listed, the others are speakers/labs and are ignored (no notes there) |
 | Notes latency | Target ~5–12 min per lecture at `high` effort; next morning is fine |
 | Delivery | Web UI + Android viewer; Gmail `.docx` optional |
 | Style | Style guide + template + 1–2 short excerpts, not cloning |
@@ -119,6 +120,8 @@ If we add it later, the cheapest path is **ElevenLabs Scribe v3** (ASR + diariza
                     ├── Web UI (review queue, Výpisky, Hodiny, teachers, subjects)
                     └── REST API (Android app)
 ```
+
+> **Network:** Tailscale runs on the **Proxmox host** (not inside the app LXC). The host's `tailscale serve` proxies HTTPS to the app LXC (`http://<lxc-ip>:8000`); no public ports and no Tailscale inside the container.
 
 Optional v1.5/v2 branch:
 
@@ -217,13 +220,13 @@ No diarization in this flow. Student questions are not a notes section in v1 (no
 | Documents | JSON → Markdown + HTML + DOCX via styled `python-docx` renderer (Comfortaa/hyphen bullets); PDF via LibreOffice when present (Comfortaa embedded); pandoc available for generic DOCX |
 | Email | Optional Gmail SMTP app password |
 | Notifications | Optional ntfy |
-| Network | Tailscale TUN + `tailscale serve --bg http://127.0.0.1:8000` |
+| Network | Tailscale on the **Proxmox host** + host `tailscale serve` proxying to the LXC (`http://<lxc-ip>:8000`); no public ports |
 
 **Target LXC spec (v1, no diarization)**
 
 - Host has 8 GB total with >2 GB free, so target **2 vCPU / 2 GB RAM / 32 GB disk + 2 GB swap**.
 - 4 GB only if you later add more headroom; local diarization still needs 6–8 vCPU / 8 GB.
-- Unprivileged Debian 13; `nesting=1,keyctl=1`; `/dev/net/tun` for Tailscale.
+- Unprivileged Debian 13; `nesting=1,keyctl=1`. Tailscale runs on the Proxmox host, so no `/dev/net/tun` is needed in the LXC.
 - No GPU required.
 
 **Optimizing for 2 GB**
@@ -488,18 +491,20 @@ ffmpeg -i input.aac -vn -ac 1 -ar 16000 \
 
 - Debian 13 LXC, unprivileged.
 - v1 target: **2 vCPU / 2 GB RAM / 32 GB disk + 2 GB swap**. The host has >2 GB free; 4 GB only after a RAM upgrade.
-- `nesting=1,keyctl=1`; pass `/dev/net/tun` for Tailscale.
+- `nesting=1,keyctl=1`; Tailscale is on the Proxmox host, so no `/dev/net/tun` is needed in the LXC.
 - Install Python, ffmpeg, pandoc, git, build tools, libsndfile, SQLite.
 - venv at `/opt/lecture-notes/venv`; systemd units for `web` and `worker`.
 - One Uvicorn worker; SQLite cannot handle multiple writers safely.
+- Bind Uvicorn to `0.0.0.0:8000` (or the LXC bridge IP); the Proxmox host's `tailscale serve` proxies to `http://<lxc-ip>:8000`; firewall blocks public/LAN access except host/Tailscale.
 
-### Tailscale
+### Tailscale (on the Proxmox host)
 
-- Install in the LXC; TUN mode preferred, userspace fallback.
-- `tailscale serve --bg http://127.0.0.1:8000` → HTTPS on `https://<host>.<tailnet>.ts.net`.
-- No public ports. Bind Uvicorn to `127.0.0.1`.
+- Tailscale is installed on the **Proxmox host**, not inside the app LXC (confirmed by user).
+- The LXC app listens on its bridge IP (or `0.0.0.0`) port 8000; host firewall restricts access to the host/Tailscale; no public ports.
+- On the host, run `tailscale serve --bg http://<lxc-ip>:8000` → HTTPS on `https://<host>.<tailnet>.ts.net`; the host proxies to the LXC over the bridge.
 - Enable MagicDNS + HTTPS certificates in the Tailscale admin console first.
-- If the phone cannot reach the LXC when Tailscale is off, uploads queue; optionally add a token-protected HTTPS ingest endpoint later.
+- Installer detects host Tailscale and can optionally configure the host `tailscale serve` mapping (or prints the exact command to run on the host); no Tailscale auth key is needed in the LXC by default.
+- If the phone cannot reach the host when Tailscale is off, uploads queue; optionally add a token-protected HTTPS ingest endpoint later.
 
 ### Worker
 
@@ -540,7 +545,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/SurfyCamp84/action-recor
 **Installer UX — like community scripts**
 
 1. **Welcome / detection screen** — detects Proxmox (`pveversion`, `pct`, `pvesm`, bridges, next free CT ID, available Debian templates).
-2. **Install settings screen (whiptail/dialog)** — every value editable:
+2. **Install settings screen (whiptail/dialog)** — user sets all homelab values themselves; every value editable, defaults are only suggestions:
    - CT ID (next free), hostname `lecture-notes`
    - **CPU cores** (default 2; range 1–8)
    - **RAM MB** (default 2048; range 1024–16384)
@@ -552,13 +557,13 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/SurfyCamp84/action-recor
    - Network: DHCP, or static CIDR + gateway + DNS
    - Root password or SSH public key
    - Unprivileged container (default yes)
-   - Tailscale auth key (optional)
+   - Host Tailscale Serve: detected on host; optionally configure host `tailscale serve` to the LXC port (default on if Tailscale is detected; no Tailscale inside LXC)
    - App port (default 8000)
 3. **Confirmation summary** — show every selected value; Back / Change / Install.
-4. **Non-interactive overrides** for automation: `CTID=... CPU=... RAM=... SWAP=... DISK=... BRIDGE=... STORAGE=... IP=... TAILSCALE_AUTHKEY=... NONINTERACTIVE=1`.
+4. **Non-interactive overrides** for automation: `CTID=... CPU=... RAM=... SWAP=... DISK=... BRIDGE=... STORAGE=... IP=... TAILSCALE_SERVE=1|0 NONINTERACTIVE=1`.
 5. **Resource guard** — if CPU/RAM/disk exceed host free resources, warn clearly and require confirmation.
-6. **Create / install** — checks root, `pveversion`, `pct`, internet, and host free RAM; creates an unprivileged LXC with `nesting=1,keyctl=1`, `/dev/net/tun`; runs `scripts/install/lecture-notes-install.sh` inside it.
-7. **Finish** — prints the web URL, generated admin password, and device API token **once**.
+6. **Create / install** — checks root, `pveversion`, `pct`, internet, and host free RAM; creates an unprivileged LXC with `nesting=1,keyctl=1` (no `/dev/net/tun`; Tailscale stays on host); runs `scripts/install/lecture-notes-install.sh` inside it.
+7. **Finish** — if host Tailscale Serve was configured, configures/prints `tailscale serve --bg http://<lxc-ip>:8000` and the `https://<host>.<tailnet>.ts.net` URL; otherwise prints `http://<lxc-ip>:8000`. Also prints the generated admin password and device API token **once**.
 
 **Universal / portable design**
 
@@ -584,10 +589,12 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/SurfyCamp84/action-recor
 - Initializes SQLite and creates the admin account.
 - Generates `/etc/lecture-notes.env` with `0600` permissions.
 
-**Tailscale**
+**Tailscale (host-side)**
 
-- If a tailnet auth key is supplied: install Tailscale, `tailscale up --authkey=...`, bind Uvicorn to `127.0.0.1`, and run `tailscale serve --bg http://127.0.0.1:8000`. Prints `https://<host>.<tailnet>.ts.net`.
-- If no auth key: bind Uvicorn to the LAN address and print `http://<lxc-ip>:8000`; firewall restricts access to the LAN.
+- Tailscale runs on the Proxmox host (confirmed); the LXC does not need Tailscale or `/dev/net/tun`.
+- If host Tailscale is detected and the user leaves `TAILSCALE_SERVE=1`: configure `tailscale serve --bg http://<lxc-ip>:8000` on the host and print `https://<host>.<tailnet>.ts.net`. If not configured, bind Uvicorn to the LXC bridge IP/port and print `http://<lxc-ip>:8000`; firewall restricts access to the LAN.
+- Enable MagicDNS + HTTPS certificates in the Tailscale admin console first.
+- An optional override could install Tailscale inside the LXC only if explicitly requested later, but v1 assumes host Tailscale.
 
 **Safety**
 
@@ -614,9 +621,9 @@ This is a standalone installer with the same UX as the community scripts (whipta
 
 - Shellcheck the scripts; test `--help`, non-interactive mode, and dry-run paths.
 - Test on the real Proxmox host with a throwaway CT ID, not an existing container.
-- Test different setting combos (1 vCPU / 1024 MB, 2 vCPU / 2048 MB, static IP, DHCP, no Tailscale).
+- Test different setting combos (1 vCPU / 1024 MB, 2 vCPU / 2048 MB, static IP, DHCP, host Tailscale Serve on/off).
 - Test the core install script on a disposable Debian 12/13 container/VM (non-Proxmox) to prove portability.
-- Verify web UI, Tailscale Serve, update, restart, and that data survives a reboot.
+- Verify web UI, host Tailscale Serve, update, restart, and that data survives a reboot.
 
 ---
 
@@ -656,7 +663,7 @@ Idempotency: `Idempotency-Key` on POSTs; audio dedupe by SHA-256.
 
 | Phase | Deliverable | Exit criteria | Estimate |
 |---|---|---|---|
-| **0. Quality spike** | Plain recorder + Python CLI: Groq → web factcheck → multi-pass pure notes (analysis → draft → quality report → editor merge) → Markdown/HTML/DOCX/PDF year document with bigger themes, per-theme summary and one exam section at the end; loud audio normalization | Czech transcript usable; notes dense/non-repetitive and useful; year/theme doc works; exam flags credible; latency/cost known (~5–12 min). **Remaining for Phase 1:** 90-min chunked map-reduce, finalized per-lecture snapshot for Hodiny, theme version history | 1–2 weekends |
+| **0. Quality spike** | Plain recorder + Python CLI: Groq → web factcheck → multi-pass pure notes (analysis → draft → quality report → editor merge) → Markdown/HTML/DOCX/PDF year document with bigger themes, per-theme summary and one exam section at the end; loud audio normalization | **User approved v3 output (2026-12-22).** Remaining for Phase 1: 90-min chunked map-reduce, finalized per-lecture snapshot for Hodiny, theme version history | 1–2 weekends |
 | **1. Server + review UI** | FastAPI + SQLite + worker + upload + chunked Groq + transcript + notes + DOCX + yearly subject documents (themes merge incrementally, theme summary + single `K testu` at end, version history/rollback) + **Hodiny** lecture review tab (finalized per-lecture pure notes by subject) + chunked map-reduce for 90-min lectures + web review queue + TUI one-line Proxmox installer (CPU/RAM/swap/disk settings) + portable Debian/Ubuntu install script | Installer creates a working LXC with the chosen settings; core script works on a plain Debian CT/VM; 10 lectures (including a 90-min one) processed unattended and merged into yearly docs; Hodiny tab shows previous lecture notes only; failures recover; user can review/correct | 2–4 weeks |
 | **2. Android recorder** | Compose FGS recorder, 5-min ADTS segments, Room, WorkManager upload, status | 20 real sessions; no lost lecture; uploads recover | 2–3 weeks |
 | **3. Style + exam flags** | Style guide/template, keyterms, map-reduce notes, verified flags, theme-level exam consolidation, teacher/subject metadata | Notes match style well enough; flags are evidence-backed; `K testu` updates correctly per theme | 1–2 weeks |
@@ -709,17 +716,18 @@ Idempotency: `Idempotency-Key` on POSTs; audio dedupe by SHA-256.
 
 ## 13. Open questions
 
+**Resolved 2026-12-22:** year+subject granularity confirmed; Hodiny = pure lecture notes only (no Shrnutí/K testu/merged content); subject/teacher seed list received (Appendix A, main teacher only); custom TUI installer where user sets homelab values themselves; Tailscale on Proxmox host; Phase 0 v3 notes approved.
+
+Still open:
+
 1. **Proxmox host:** confirm `free -h` (we know PVE 9.3.1 and guests: 100 jellyfin, 101 homeassistant VM, 102 nginxproxymanager, 103 adguard, 104 audiobookshelf, 105 n8n, 106 opencode); confirm 2 vCPU / 2 GB + 2 GB swap fits alongside them.
-2. **Teacher / subject / bigger-theme list** for seeding year docs (e.g. `Čeština 2026` → `Romantismus`, `Realismus`, …).
-3. **Hodiny tab detail:** assumed only pure lecture notes (no `Shrnutí`, no `K testu`, no merged content); confirm if you want a one-line lecture recap there too.
-4. **Tailscale** on LXC or host? (plan assumes LXC + `tailscale serve`).
-5. **Email `.docx`** required, or is web/app enough?
-6. **Audio retention:** keep for playback or delete after notes?
-7. **AAC ADTS support** on the Galaxy A52; test before committing.
-8. **Sideload APK only?**
-9. **Consent/school policy:** consent confirmed; confirm retention/deletion expectations and whether classmates appear.
-10. **Installer defaults** for the public one-liner (`SurfyCamp84/action-recorder`): default CT ID/hostname/storage/bridge/network?
-11. **Phase 0 v3 approval:** pure notes + year/theme doc structure, summary/exam wording, name spelling (e.g. `Frédéric` vs `Fryderyk` Chopin).
+2. **Bigger-theme mapping per lecture** (e.g. which lectures belong to `Romantismus` / `Realismus`): default is to pick/suggest the theme when recording; confirm later if automatic suggestion is wanted.
+3. **Which year(s) to seed** — start with `2026`, or also import `2025`?
+4. **Email `.docx`** required, or is web/app enough?
+5. **Audio retention:** keep for playback or delete after notes?
+6. **AAC ADTS support** on the Galaxy A52; test before committing.
+7. **Sideload APK only?**
+8. **Consent/school policy:** consent confirmed; confirm retention/deletion expectations and whether classmates appear.
 
 ---
 
@@ -740,3 +748,28 @@ Idempotency: `Idempotency-Key` on POSTs; audio dedupe by SHA-256.
 - The one-line Proxmox installer shows a settings screen (CPU/RAM/swap/disk/network) and creates a working LXC on a clean CT without touching existing containers.
 - The core install script also works on a plain Debian/Ubuntu host without Proxmox (portable install mode).
 - Updating the app from the installer/`update.sh` preserves the database, yearly documents, theme versions, and notes.
+
+---
+
+## 15. Appendix A — Seed subjects and main teachers (2026)
+
+Source: user's school app (Předměty, Fiala Adam), provided 2026-12-22.
+
+**Rule:** when multiple teachers are listed for a subject, keep only the **first/main teacher**. The others are speakers or lab work teachers where the user does not take notes — ignore them.
+
+| Subject | Main teacher | Ignored second teacher (speakers/labs) |
+|---|---|---|
+| Český jazyk a literatura | Posoldová Petra | — |
+| Anglický jazyk | Kvisová Tereza | — |
+| Anglický jazyk konverzace | Weiglhofer Frederick | Shubart-Knapton Christian Phillip |
+| Německý jazyk | Větrovská Marta | Schuh Zdenek |
+| Matematika | Maček Jiří | — |
+| Informatika | Porschová Andrea | — |
+| Dějepis | Kolářová Věra | — |
+| Základy společenských věd | Nováková Tamara | — |
+| Fyzika | Kopecký Jan | — |
+| Chemie | Horníková Daniela | Horák Matěj |
+| Biologie | Dandová Dagmar | Zámečníková Milena |
+| Geografie | Kozáková Martina | — |
+| Výtvarná výchova | Kučerová Kateřina | — |
+| Tělesná výchova | Procházka Martin | — |

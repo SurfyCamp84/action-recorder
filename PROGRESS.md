@@ -1,6 +1,6 @@
 # Action Recorder — Progress
 
-Status: v0.4.2 — final plan review done; ready to start Phase 1; user review of Phase 0 pending
+Status: v0.5.0 — Phase 0 approved; final plan ready for the Phase 1 build
 Last updated: 2026-12-22
 Plan: `PLAN.md`
 
@@ -32,7 +32,11 @@ Plan: `PLAN.md`
 | 2026-12-22 | **Hodiny tab:** separate per-subject chronological list of individual lectures; each shows finalized pure lecture notes only (no exam/test section, no theme summary, no merged content) so the previous lecture can be reviewed before the next one | User: separate tab with notes by lecture sorted by předmět without test/extra stuff |
 | 2026-12-09 | Style: style guide + template + 1–2 short excerpts | More reliable than cloning from few samples |
 | 2026-12-09 | Exam flags: explicit cues + repetition, quote + timestamp, human-confirmed | Avoid invented exam predictions |
-| 2026-12-09 | Organization: teacher + subject | Matches how lectures are reviewed |
+| 2026-12-09 | Organization: **year + subject + bigger theme** (teacher metadata; main teacher only) | Matches how lectures are reviewed; one yearly doc per year+subject |
+| 2026-12-22 | **Phase 0 v3 approved by user** (pure notes, year/theme doc, summary + single K testu at end) | Ready to start Phase 1 build |
+| 2026-12-22 | **Subject/teacher seed list received** from school app: 14 subjects (PLAN Appendix A); when multiple teachers are listed, keep only the **main/first teacher** — others are speakers/labs and ignored | User: other teachers are speakers or labs; no notes there |
+| 2026-12-22 | **Tailscale runs on the Proxmox host**; host `tailscale serve` proxies HTTPS to the LXC (`http://<lxc-ip>:8000`); no Tailscale inside LXC, no `/dev/net/tun` | User confirmed Tailscale is on host |
+| 2026-12-22 | **Custom TUI installer:** user sets all homelab values themselves (CT ID, hostname, CPU/RAM/swap/disk, storage, bridge, network, root auth, port, host Tailscale Serve); defaults are suggestions only | User: values set according to homelab by user |
 | 2026-12-09 | Network: Tailscale + `tailscale serve` HTTPS | No public ingress |
 | 2026-12-09 | Build order: quality spike → server/review UI → Android recorder → phone viewer → optional diarization | Prove value before building UX |
 | 2026-12-15 | Homelab app ships with a **one-line Proxmox LXC installer** (community-scripts style) | Same UX as Jellyfin/AdGuard helper scripts; installs CT, app, services, Tailscale; supports update/repair |
@@ -87,7 +91,9 @@ Plan: `PLAN.md`
 
 ## 3. Current state
 
-- `PLAN.md` at v0.4.1; two apps, speaker labeling deferred, Phase 0 complete with pure notes in a year/theme document. Plan now includes yearly **year+subject** documents built incrementally by AI merge (versioned/rollback), theme-level `Shrnutí` + single `K testu` at the end expanded as lectures arrive, and a separate **Hodiny** tab with per-lecture pure notes only, grouped by subject.
+- `PLAN.md` at v0.5.0; two apps, speaker labeling deferred, **Phase 0 approved** (2026-12-22), final plan ready for Phase 1 build. Plan includes yearly **year+subject** documents built incrementally by AI merge (versioned/rollback), theme-level `Shrnutí` + single `K testu` at the end expanded as lectures arrive, and a separate **Hodiny** tab with per-lecture pure notes only, grouped by subject.
+- Subject/teacher seed list received from the school app (14 subjects, PLAN Appendix A). Rule: when multiple teachers are listed, keep only the main/first teacher; other teachers are speakers/labs and are ignored.
+- Tailscale runs on the Proxmox host (host `tailscale serve` → LXC:8000); installer is a custom TUI where the user sets all homelab values; no host-specific values hard-coded.
 - Phase 0 currently stores `lecture.json` from the compose draft and the merged theme doc; the planned finalized per-lecture snapshot for the Hodiny tab + theme version history are Phase 1 implementation items (editor pass should also output the finalized pure notes for just the current lecture).
 - `phase0/` scripts: `common.py`, `transcribe.py`, `notes.py` (analysis → factcheck → compose → quality → editor merge → verify), `quality.py` (deterministic checks), `factcheck.py` (web fact-check), `render.py`, `pipeline.py`, `style_guide.md`, `requirements.txt`, `README.md`.
 - `.env` exists with mode 600 and is git-ignored; `OPENCODE_MODEL=deepseek-v4.1-flash`, `OPENCODE_REASONING_EFFORT=high`, `AUDIO_TARGET_LUFS=-14`; keys tested; no keys in git.
@@ -109,7 +115,7 @@ Plan: `PLAN.md`
 - Phone: Samsung Galaxy A52, Android 14 / One UI 6.1. Android 14 FGS-mic rules apply.
 - Consent: confirmed by user; still add recording indicator + consent record + retention policy.
 - AAC ADTS support on the Samsung untested.
-- Teacher/subject/theme list still pending.
+- Bigger-theme mapping per lecture (e.g. which lecture belongs to `Romantismus` / `Realismus`) still to define; default is to pick/suggest the theme when recording.
 
 ---
 
@@ -117,10 +123,9 @@ Plan: `PLAN.md`
 
 ### Immediate
 
-1. **Review new Phase 0 outputs** (`samples/phase0-output/notes.pdf`, `notes.html`, `notes.md`; year/theme JSON `year.json`/`notes.json`) and decide if the pure-notes year/theme structure is good enough for Phase 1. Older notes v1/v2 remain in `v1/` and `v2/` for comparison.
-2. If anything needs tuning: adjust prompts/style guide (name spelling, summary/exam wording) and rerun; do not hand-edit final notes.
-3. **Teacher/subject/theme list** — needed for organization in the server/app (year docs + bigger themes).
-4. **Proxmox `free -h`** — needed before writing/testing the installer.
+1. **Start the Phase 1 big build:** server (FastAPI + SQLite + worker), yearly subject documents + incremental AI theme merge + version history, Hodiny lecture review tab with finalized per-lecture snapshots, web review UI, and the one-line Proxmox/custom TUI installer.
+2. **Proxmox `free -h`** — quick check before testing the installer sizing (PVE 9.3.1 + guest list known).
+3. **Bigger-theme mapping** — decide/suggest themes as lectures are recorded (e.g. `Romantismus`, `Realismus`); seed year `2026` first.
 
 ### Phase 0 — quality spike
 
@@ -136,13 +141,13 @@ Plan: `PLAN.md`
 - [x] Speed: 4m49s at `high` effort (vs 21m15s at `max`), quality preserved.
 - [x] Render Markdown + HTML + DOCX + PDF (3 pages, Comfortaa embedded).
 - [x] Record timings/costs in the benchmark log.
-- [ ] Judge Czech quality, pure-notes content, theme doc, exam section — **user review pending**.
+- [x] Judge Czech quality, pure-notes content, theme doc, exam section — **user approved 2026-12-22**.
 
 ### Then
 
 - [ ] Scaffold `server/` (FastAPI, SQLite, worker, web UI) with yearly subject documents (`year_documents`, `themes`, `theme_versions`), AI incremental theme merge, `Hodiny` per-lecture review tab, and finalized per-lecture pure-note snapshots.
 - [ ] Update the notes editor pass to output both finalized per-lecture pure notes (Hodiny tab) and the merged theme doc; keep theme version history/rollback.
-- [ ] Deploy the LXC + Tailscale.
+- [ ] Deploy the LXC + host Tailscale Serve (`tailscale serve --bg http://<lxc-ip>:8000` on the Proxmox host).
 - [ ] Build upload + review queue + notes + DOCX.
 - [ ] Write the universal installer: `scripts/ct/lecture-notes.sh` (Proxmox TUI: CPU/RAM/swap/disk/network etc.), `scripts/install/lecture-notes-install.sh` (works on plain Debian/Ubuntu), `scripts/update.sh`; test on a throwaway CT on the Proxmox host and a disposable Debian VM/CT.
 - [ ] Build the Android recorder and upload queue.
@@ -198,14 +203,18 @@ Plan: `PLAN.md`
 
 ## 6. Open questions
 
-1. **Phase 0 v3 review:** approve pure notes + year/theme doc (summary + K testu at end of theme) for Phase 1? Anything to tune (e.g. name spelling, summary periods, exam detail wording)?
-2. **Teacher/subject/theme list** for app organization (year docs + bigger themes).
-3. **Proxmox host:** `free -h`; confirm 2 vCPU / 2 GB + 2 GB swap fits alongside current guests.
+**Resolved 2026-12-22:** Phase 0 approved; year+subject granularity; Hodiny pure notes only; subject/teacher seed list (PLAN Appendix A, main teacher only); custom TUI installer where user sets values; Tailscale on Proxmox host.
+
+Still open:
+
+1. **Proxmox host:** `free -h`; confirm 2 vCPU / 2 GB + 2 GB swap fits alongside current guests (PVE 9.3.1 known).
+2. **Bigger-theme mapping per lecture** (which lecture belongs to which theme, e.g. Romantismus/Realismus) — pick/suggest when recording; confirm later if automatic suggestion is wanted.
+3. **Seed year(s):** start with `2026`, or also import `2025`?
 4. **Email `.docx`** required, or is web/app enough?
 5. **Audio retention:** keep for playback or delete after notes?
 6. **AAC ADTS support** on the Galaxy A52.
 7. **Sideload APK only?**
-8. **Tailscale** on LXC or host?
+8. **Consent/school policy:** consent confirmed; confirm retention/deletion expectations and whether classmates appear.
 9. **OpenCode key expiry:** the current key is 30-day; create a fresh long-lived key on the LXC later.
 
 ---
@@ -226,3 +235,4 @@ Plan: `PLAN.md`
 - **2026-12-21** — v0.4.0: pure notes in a year document with bigger themes (`year.json`, `notes.json` theme doc, `lecture.json`); removed Q&A/questions-for-teacher/glossary from output; theme-level `Shrnutí` and single `K testu` section last; editor merge path for adding lectures to an existing theme; web fact-check (`phase0/factcheck.py`, Wikipedia cs/en + DuckDuckGo, cached, sources in `factcheck.json`); two-pass loudnorm target −14 LUFS (sample −31.2 → −14.8); speed optimized to 288.9 s (~4m49s) at `high` effort (3 calls, 34,569 prompt + 46,644 completion incl. 36,518 reasoning, Go $0, list $0.033172), quality 113 → 0; output 4 sections / 37 bullets / 4 summary / exam 3+1, 3-page PDF. `.env` effort set to `high`, `AUDIO_TARGET_LUFS=-14`; docs updated. Awaiting user review.
 - **2026-12-22** — v0.4.1: plan updated with yearly **year+subject** documents (AI merges each new lecture into its existing theme, versioned with rollback; never per-lecture docs), theme-only exam review (`K testu`) at the end of each theme expanded as lectures arrive, and a separate **Hodiny** tab grouped by subject with per-lecture pure notes only (no exam/test/summary/merged content) for reviewing the previous lecture. Added data-model tables (`lecture_notes`, `lecture_exam_flags`, `year_documents`, `themes`, `theme_versions`, `theme_lectures`), storage layout, API endpoints, UI views, phases, and risks (merge drift/rollback, theme growth, view separation). No code changes yet; Phase 1 implementation items noted.
 - **2026-12-22** — v0.4.2: final end-to-end plan review. Fixed contradictions/outdated bits: removed leftover Q&A/student-question section references; updated architecture diagram/storage path to `documents/` + `lectures/`; `subjects.glossary` → `keyterms`; aligned chunking rules with the implemented silence-aware/no-overlap cuts; clarified OpenCode fallback (stop/report, no automatic model switch); added optional LibreOffice+fonts for PDF in installer; API `POST /api/lectures` includes year + bigger theme; documented that 90-min chunked map-reduce is not yet implemented/tested (Phase 1), as are the finalized per-lecture snapshot for Hodiny and theme version history; added risk for long-lecture map-reduce; refreshed open questions to current facts (PVE 9.3.1 + guest list, keys/device/sample/style/consent confirmed) and success criteria. Plan is ready for Phase 1.
+- **2026-12-22** — v0.5.0: user answers processed — **Phase 0 v3 approved**; year+subject granularity and Hodiny pure-notes-only confirmed; subject/teacher seed list received (14 subjects, PLAN Appendix A; when multiple teachers listed, keep only the main/first teacher, others are speakers/labs and ignored); **Tailscale confirmed on the Proxmox host** (host `tailscale serve` → LXC:8000, no Tailscale/`/dev/net/tun` in LXC); custom TUI installer confirmed (user sets all homelab values themselves). Updated PLAN (network/installer/Tailscale sections, open questions, Appendix A, Phase 0 approved), README (host Tailscale diagram/stack), PROGRESS. **Ready for Phase 1 big build.**

@@ -4,7 +4,7 @@ A personal Czech lecture recorder and note-taking pipeline.
 
 Record a lecture on an Android phone with the screen off, upload it to a homelab LXC over Tailscale, transcribe it with **Groq Whisper**, generate pure notes in your own style with **DeepSeek via OpenCode Go** merged into yearly subject documents by bigger theme, and review them by year/subject/theme or by individual lecture in the Hodiny tab.
 
-**Status:** planning v0.4.2 — final plan review done; ready to start Phase 1.  
+**Status:** planning v0.5.0 — Phase 0 approved; final plan ready for Phase 1 build.  
 **Docs:** [PLAN.md](PLAN.md) · [PROGRESS.md](PROGRESS.md)  
 **Repo:** [SurfyCamp84/action-recorder](https://github.com/SurfyCamp84/action-recorder)
 
@@ -45,18 +45,22 @@ Phone recording (5-min AAC segments)
 └──────────────┬───────────────┘
                │ HTTPS over Tailscale
                ▼
+┌──────────────────────────────┐
+│ Proxmox host: Tailscale Serve │  → proxies to LXC:8000
+└──────────────┬───────────────┘
+               ▼
 ┌─────────────────────────────────────────────┐
 │ Lecture Notes (Debian LXC — 2 vCPU / 2 GB)  │
 │                                             │
 │ FastAPI + Jinja/HTMX + REST API             │
 │ SQLite WAL + DB-backed worker               │
 │ ffmpeg → Groq Whisper (chunked)             │
-│ OpenCode Go / DeepSeek → notes JSON         │
+│ OpenCode Go / DeepSeek → pure notes         │
 │ styled renderer → DOCX/HTML/PDF             │
-│ Tailscale Serve (no public ports)           │
+│ yearly subject docs + Hodiny lecture tab    │
 └──────────────┬──────────────────────────────┘
                │
-               ├── Web review UI
+               ├── Web UI (review queue, Výpisky, Hodiny)
                └── Android API
 ```
 
@@ -72,7 +76,7 @@ Phone recording (5-min AAC segments)
 | ASR | Groq Whisper large-v3 (free tier, chunked); fallbacks: Cloudflare, ElevenLabs, local Whisper |
 | Notes | DeepSeek V4.1 Flash via OpenCode Go (multi-pass pure notes: analysis → web factcheck → draft → quality report → editor merge; `reasoning_effort=low/high/max`, default `high`) |
 | Documents | Pure notes merged into one big document per year with bigger themes; each theme ends with Shrnutí + one K testu section. Markdown + HTML + DOCX via styled renderer (Comfortaa, hyphen bullets, wide margins); PDF via LibreOffice with embedded Comfortaa |
-| Network | Tailscale + `tailscale serve` HTTPS |
+| Network | Tailscale on the Proxmox host; host `tailscale serve` proxies to the LXC (`http://<lxc-ip>:8000`); no public ports |
 | Hosting | Proxmox LXC, 2 vCPU / 2 GB RAM + 2 GB swap, no GPU |
 | Installer | One-line Proxmox LXC installer (community-scripts style) with TUI settings for CPU/RAM/swap/disk/network; portable Debian/Ubuntu install script |
 
@@ -86,7 +90,7 @@ On the Proxmox host:
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/SurfyCamp84/action-recorder/main/scripts/ct/lecture-notes.sh)"
 ```
 
-> The installer script is not pushed yet — this one-liner goes live in Phase 1. It opens a whiptail settings screen where you choose CT ID, hostname, CPU cores, RAM, swap, disk, storage, bridge, network, root password/SSH key, app port, and optional Tailscale auth key.
+> The installer script is not pushed yet — this one-liner goes live in Phase 1. It opens a custom whiptail settings screen where you set all homelab values yourself: CT ID, hostname, CPU cores, RAM, swap, disk, storage, bridge, network, root password/SSH key, app port, and optional host-side Tailscale Serve (Tailscale runs on the Proxmox host).
 
 The same install script works on a plain Debian/Ubuntu LXC, VM, or bare metal host. Docker Compose is a planned later mode for VPS/NAS/other homelabs.
 
