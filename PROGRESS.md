@@ -92,7 +92,7 @@ Plan: `PLAN.md`
 
 ## 3. Current state
 
-- `PLAN.md` at v0.6.0; two apps, speaker labeling deferred, **Phase 0 approved** (2026-12-22), **Phase 1 server/worker/UI/installers built & tested**, **Android debug APK built & verified** (2026-12-22). Plan includes yearly **year+subject** documents built incrementally by AI merge (versioned/rollback), theme-level `Shrnutí` + single `K testu` at the end expanded as lectures arrive, and a separate **Hodiny** tab with per-lecture pure notes only, grouped by subject.
+- `PLAN.md` at v0.7.0; two apps, speaker labeling deferred, **Phase 0 approved** (2026-12-22), **Phase 1 server/worker/UI/installers built & tested**, **Android debug APK built & verified** (2026-12-22). Plan includes yearly **year+subject** documents built incrementally by AI merge (versioned/rollback), theme-level `Shrnutí` + single `K testu` at the end expanded as lectures arrive, and a separate **Hodiny** tab with per-lecture pure notes only, grouped by subject.
 - Subject/teacher seed list received from the school app (14 subjects, PLAN Appendix A). Rule: when multiple teachers are listed, keep only the main/first teacher; other teachers are speakers/labs and are ignored. Seed only year **2026**.
 - Recording flow: user selects the **předmět** when starting the recording; that routes the lecture into the matching year+subject document. Bigger theme is auto-suggested from the transcript and confirmed/edited in the review UI before merge.
 - Documents live on the homelab filesystem (`/var/lib/lecture-notes/documents/...`) with SQLite metadata; web UI and Android app access them via the REST API.

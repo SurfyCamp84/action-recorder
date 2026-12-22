@@ -1,6 +1,6 @@
 # Action Recorder — Plan
 
-Status: v0.6.0 — Phase 0 approved; Phase 1 server/worker/UI/installers built & tested; Android source + debug APK built (real-device and real-Proxmox verification pending)
+Status: v0.7.0 — Phase 0 approved; Phase 1 server/worker/UI/installers built & tested; Android source + debug APK built & verified (real-device and real-Proxmox verification pending)
 Last updated: 2026-12-22
 Owner: personal project
 Project folder: `/root/projects/Action Recorder - (school-meeting note taking recorder app)`
