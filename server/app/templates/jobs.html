@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Jobs · Lecture Notes{% endblock %}
+{% block content %}
+<h1>Jobs</h1>
+<p class="sub">DB-backed worker jobs (transcription + notes + theme merge).</p>
+<div class="panel">
+  {% if jobs %}
+  <table>
+    <thead><tr><th>#</th><th>Lecture</th><th>Stage</th><th>Status</th><th>Progress</th><th>Attempts</th><th>Error</th><th>Updated</th></tr></thead>
+    <tbody>
+    {% for j in jobs %}
+      <tr>
+        <td>{{ j.id }}</td>
+        <td>{% if j.lecture_id %}<a href="/lectures/{{ j.lecture_id }}">{{ j.lecture_id[:8] }}</a>{% else %}—{% endif %}</td>
+        <td>{{ j.stage }}</td>
+        <td><span class="badge {{ j.status }}">{{ j.status }}</span></td>
+        <td class="small">{{ j.progress }}</td>
+        <td>{{ j.attempts }}</td>
+        <td class="small" style="color:var(--danger)">{{ (j.error or '')[:180] }}</td>
+        <td class="small">{{ j.finished_at or j.heartbeat_at or j.created_at }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">No jobs.</p>{% endif %}
+</div>
+{% endblock %}

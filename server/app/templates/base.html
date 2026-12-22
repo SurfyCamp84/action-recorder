@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Lecture Notes{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">Action Recorder <span>Lecture Notes</span></div>
+    <nav>
+      <a href="/" class="{{ 'active' if active == 'dashboard' else '' }}">Review queue</a>
+      <a href="/lectures" class="{{ 'active' if active == 'lectures' else '' }}">Lectures</a>
+      <a href="/documents" class="{{ 'active' if active == 'documents' else '' }}">Výpisky</a>
+      <a href="/hodiny" class="{{ 'active' if active == 'hodiny' else '' }}">Hodiny</a>
+      <a href="/subjects" class="{{ 'active' if active == 'subjects' else '' }}">Subjects</a>
+      <a href="/style-samples" class="{{ 'active' if active == 'style' else '' }}">Style samples</a>
+      <a href="/jobs" class="{{ 'active' if active == 'jobs' else '' }}">Jobs</a>
+      <a href="/settings" class="{{ 'active' if active == 'settings' else '' }}">Settings</a>
+    </nav>
+    <form method="post" action="/logout">
+      <button type="submit">Log out</button>
+    </form>
+  </aside>
+  <main class="content">
+    {% block content %}{% endblock %}
+    <p class="muted small" style="margin-top:40px">Lecture Notes v{{ app_version }} · data on your homelab</p>
+  </main>
+</div>
+</body>
+</html>

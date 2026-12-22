@@ -100,6 +100,137 @@ def _transcript_text(transcript: dict) -> str:
     )
 
 
+def _split_transcript_chunks(transcript: dict, *, max_chars: int = 11000, max_seconds: float = 1200.0) -> list[str]:
+    """Split long transcripts into ~15-20 min chunks for map-reduce analysis."""
+    segs = transcript.get("segments") or []
+    if not segs:
+        text = str(transcript.get("text", "")).strip()
+        return [text] if text else [""]
+    chunks: list[str] = []
+    cur: list[str] = []
+    chars = 0
+    chunk_start: float | None = None
+    for seg in segs:
+        start = float(seg.get("start", 0.0))
+        end = float(seg.get("end", start))
+        line = f"[{fmt_ts(start)}–{fmt_ts(end)}] {str(seg.get('text', '')).strip()}"
+        if chunk_start is None:
+            chunk_start = start
+        if cur and (chars + len(line) > max_chars or end - chunk_start > max_seconds):
+            chunks.append("\n".join(cur))
+            cur = []
+            chars = 0
+            chunk_start = start
+        cur.append(line)
+        chars += len(line) + 1
+    if cur:
+        chunks.append("\n".join(cur))
+    return chunks or [transcript.get("text", "")]
+
+
+def _merge_analyses(analyses: list[dict]) -> dict:
+    """Merge per-chunk analyses: entities by canonical name, definitions, cues, uncertainties."""
+    merged = {
+        "topic": "",
+        "entities": [],
+        "definitions": [],
+        "exam_cues": [],
+        "uncertain": [],
+    }
+    topics: list[str] = []
+    entities: dict[str, dict] = {}
+    defs: dict[str, dict] = {}
+    cues: dict[str, dict] = {}
+    uncertain: dict[str, dict] = {}
+
+    for analysis in analyses:
+        if not isinstance(analysis, dict):
+            continue
+        if _text(analysis.get("topic")) and _text(analysis.get("topic")) not in topics:
+            topics.append(_text(analysis.get("topic")))
+        for ent in analysis.get("entities") or []:
+            if not isinstance(ent, dict):
+                continue
+            name = _text(ent.get("name"))
+            if not name:
+                continue
+            key = _norm(name)
+            rec = entities.get(key)
+            if rec is None:
+                rec = {
+                    "name": name,
+                    "type": ent.get("type") or "other",
+                    "spoken_as": [],
+                    "role": _text(ent.get("role")),
+                    "facts": [],
+                    "source": [],
+                }
+                entities[key] = rec
+            if ent.get("type") and rec["type"] == "other":
+                rec["type"] = ent.get("type")
+            if len(_text(ent.get("role"))) > len(rec.get("role") or ""):
+                rec["role"] = _text(ent.get("role"))
+            for alias in ent.get("spoken_as") or []:
+                if isinstance(alias, str) and alias.strip() and alias.strip() not in rec["spoken_as"]:
+                    rec["spoken_as"].append(alias.strip())
+            seen_facts = {_norm(f) for f in rec["facts"]}
+            for fact in ent.get("facts") or []:
+                if isinstance(fact, str) and fact.strip() and _norm(fact) not in seen_facts:
+                    rec["facts"].append(fact.strip())
+                    seen_facts.add(_norm(fact))
+            for src in ent.get("source") or []:
+                if isinstance(src, dict) and src not in rec["source"]:
+                    rec["source"].append(src)
+        for d in analysis.get("definitions") or []:
+            if not isinstance(d, dict):
+                continue
+            term = _text(d.get("term"))
+            if not term:
+                continue
+            key = _norm(term)
+            rec = defs.get(key)
+            if rec is None:
+                defs[key] = {
+                    "term": term,
+                    "definition": _text(d.get("definition")),
+                    "source": list(d.get("source") or []) if isinstance(d.get("source"), list) else [],
+                }
+            else:
+                if len(_text(d.get("definition"))) > len(rec.get("definition") or ""):
+                    rec["definition"] = _text(d.get("definition"))
+                for src in d.get("source") or []:
+                    if isinstance(src, dict) and src not in rec["source"]:
+                        rec["source"].append(src)
+        for cue in analysis.get("exam_cues") or []:
+            if not isinstance(cue, dict):
+                continue
+            quote = _text(cue.get("quote"))
+            if not quote:
+                continue
+            key = _norm(quote) + "|" + (_text(cue.get("reason")) or "cue").lower()
+            if key not in cues:
+                cues[key] = dict(cue)
+            else:
+                try:
+                    if float(cue.get("confidence", 0)) > float(cues[key].get("confidence", 0)):
+                        cues[key] = dict(cue)
+                except (TypeError, ValueError):
+                    pass
+        for u in analysis.get("uncertain") or []:
+            if not isinstance(u, dict):
+                continue
+            note = _text(u.get("note"))
+            if note:
+                uncertain.setdefault(_norm(note), u)
+
+    merged["topic"] = topics[0] if topics else ""
+    merged["entities"] = list(entities.values())
+    merged["definitions"] = list(defs.values())
+    merged["exam_cues"] = list(cues.values())
+    merged["uncertain"] = list(uncertain.values())[:10]
+    return merged
+
+
 def _meta_header(subject: str, teacher: str, theme: str, year, title: str) -> str:
     lines = [f"Předmět: {subject}", f"Učitel: {teacher}", f"Větší téma: {theme}", f"Rok: {year}"]
     if title:
@@ -251,6 +382,7 @@ CO MUSÍŠ UDĚLAT:
 6. Ověř fakta proti přepisu. Ověřená webová fakta použij jen na opravu zjevných chyb jmen/názvů/dat, ne na přidávání nových tvrzení ani na přepisování jasného obsahu přednášky.
 7. Zachovej styl: čeština s diakritikou, heslovité odrážky, **tučné** klíčové pojmy uvnitř odrážky, malé písmeno na začátku (mimo vlastní jména), bez tečky na konci, sekce bez číslování a dvojtečky.
 8. Automatická kontrola kvality může obsahovat falešné poplachy – posuď je a oprav skutečné problémy.
+9. `lecture_sections`: finální čisté výpisky POUZE z aktuální přednášky (bez starších přednášek, bez `summary`, bez `exam`). Slouží pro záložku Hodiny. Vycházej z nového návrhu, ale očisti ho podle stejných pravidel (žádné opakování, husté odrážky, inline definice).
 
 AUTOMATICKÁ KONTROLA KVALITY NÁVRHU (JSON):
 ---
@@ -267,6 +399,14 @@ Vrať POUZE finální validní JSON objekt přesně ve schématu (žádný komen
 
 SCHÉMA VÝSTUPU:
 {{
+  "lecture_sections": [
+    {{
+      "heading": "název sekce aktuální přednášky",
+      "bullets": [
+        {{"text": "odrážka", "source": [{{"start": 0.0, "end": 12.3}}], "subbullets": ["nepovinné upřesnění"]}}
+      ]
+    }}
+  ],
   "sections": [
     {{
       "heading": "název sekce",
@@ -541,6 +681,18 @@ def _normalize_exam_group(value) -> list[dict]:
     return out
 
 
+def _normalize_sections(raw_sections) -> list[dict]:
+    sections = []
+    for sec in raw_sections or []:
+        if not isinstance(sec, dict):
+            continue
+        heading = _text(sec.get("heading"))
+        bullets = _bullets(sec.get("bullets"))
+        if heading and bullets:
+            sections.append({"heading": heading, "bullets": bullets})
+    return sections
+
+
 def _normalize_theme_doc(
     raw: dict,
     *,
@@ -550,16 +702,10 @@ def _normalize_theme_doc(
     teacher: str,
     theme: str,
     year,
-) -> dict:
+    draft: dict | None = None,
+) -> tuple[dict, dict]:
     doc = dict(raw) if isinstance(raw, dict) else {}
-    sections = []
-    for sec in doc.get("sections") or []:
-        if not isinstance(sec, dict):
-            continue
-        heading = _text(sec.get("heading"))
-        bullets = _bullets(sec.get("bullets"))
-        if heading and bullets:
-            sections.append({"heading": heading, "bullets": bullets})
+    sections = _normalize_sections(doc.get("sections"))
     summary = [s.strip() for s in (doc.get("summary") or []) if isinstance(s, str) and s.strip()]
     exam_raw = doc.get("exam") if isinstance(doc.get("exam"), dict) else {}
     exam = {
@@ -575,7 +721,7 @@ def _normalize_theme_doc(
             continue
         lectures = [x for x in lectures if _text(x.get("id")) != lid]
         lectures.append(lec)
-    return {
+    theme_doc = {
         "year": year,
         "subject": subject or "Neuvedeno",
         "teacher": teacher or "Neuvedeno",
@@ -585,6 +731,24 @@ def _normalize_theme_doc(
         "summary": summary,
         "exam": exam,
     }
+    # Finalized pure notes for just this lecture (Hodiny tab). Fall back to the draft
+    # if the editor did not return lecture_sections.
+    lecture_sections = _normalize_sections(doc.get("lecture_sections"))
+    if not lecture_sections:
+        lecture_sections = _normalize_sections((draft or {}).get("sections"))
+    draft = draft or {}
+    lecture_doc = {
+        "lecture_id": lecture_entry.get("id"),
+        "title": _text(draft.get("title")) or _text(lecture_entry.get("title")) or "Výpisky z přednášky",
+        "theme": theme,
+        "year": year,
+        "subject": subject or "Neuvedeno",
+        "teacher": teacher or "Neuvedeno",
+        "date": lecture_entry.get("date", ""),
+        "sections": lecture_sections,
+        "exam_flags": draft.get("exam_flags") or [],
+    }
+    return theme_doc, lecture_doc
 
 
 def _report_summary(report: dict) -> dict:
@@ -653,6 +817,7 @@ def generate_notes(
     max_tokens: int = 96000,
     edit_rounds: int = 2,
     factcheck: bool = True,
+    existing_theme: dict | None = None,
     reset_theme: bool = False,
     force: bool = False,
 ) -> dict:
@@ -690,8 +855,8 @@ def generate_notes(
             print(f"using existing {notes_path}")
             return read_json(notes_path)
 
-    existing_theme: dict = {}
-    if notes_path.exists() and not reset_theme:
+    existing_theme: dict = existing_theme if isinstance(existing_theme, dict) else {}
+    if not existing_theme and notes_path.exists() and not reset_theme:
         try:
             candidate = read_json(notes_path)
             if isinstance(candidate, dict) and candidate.get("theme") and candidate.get("sections"):
@@ -726,10 +891,27 @@ def generate_notes(
         stage_infos.append(info)
         return parsed
 
-    # 1) Analysis
-    sys1, user1 = _build_analysis_prompts(transcript_text, subject, teacher, theme, year, title)
-    analysis_raw = run_stage("analysis", sys1, user1, efforts["analysis"], min(max_tokens, 96000), "notes.analysis.raw.json")
-    analysis = _normalize_analysis(analysis_raw)
+    # 1) Analysis (single pass for short transcripts, map-reduce chunks for long lectures)
+    analysis_chunks = _split_transcript_chunks(transcript)
+    if len(analysis_chunks) > 1:
+        print(f"  long transcript: analysis split into {len(analysis_chunks)} chunks (map-reduce)")
+        chunk_analyses = []
+        for ci, chunk_text in enumerate(analysis_chunks, 1):
+            sys1, user1 = _build_analysis_prompts(chunk_text, subject, teacher, theme, year, title)
+            raw_i = run_stage(
+                f"analysis{ci}",
+                sys1,
+                user1,
+                efforts["analysis"],
+                min(max_tokens, 96000),
+                f"notes.analysis{ci}.raw.json",
+            )
+            chunk_analyses.append(_normalize_analysis(raw_i))
+        analysis = _normalize_analysis(_merge_analyses(chunk_analyses))
+    else:
+        sys1, user1 = _build_analysis_prompts(transcript_text, subject, teacher, theme, year, title)
+        analysis_raw = run_stage("analysis", sys1, user1, efforts["analysis"], min(max_tokens, 96000), "notes.analysis.raw.json")
+        analysis = _normalize_analysis(analysis_raw)
     write_json(out_dir / "notes.analysis.json", analysis)
     print(
         f"  analysis: {len(analysis.get('entities') or [])} entities, "
@@ -752,7 +934,7 @@ def generate_notes(
     )
     draft_raw = run_stage("compose", sys2, user2, efforts["compose"], min(max_tokens, 96000), "notes.draft.raw.json")
     draft, draft_dropped = _normalize_lecture_draft(draft_raw, transcript, subject, teacher, theme, year, title)
-    write_json(out_dir / "lecture.json", draft)
+    write_json(out_dir / "lecture.draft.json", draft)
     draft_report = build_quality_report(draft, transcript, analysis, check_summary=False)
     write_json(out_dir / "notes.quality.draft.json", draft_report)
     print(
@@ -770,6 +952,7 @@ def generate_notes(
 
     # 3) Editor pass(es): merge new lecture into existing theme + theme summary/exam
     best_theme = None
+    best_lecture = None
     best_report = None
     best_round = 0
     best_dropped = draft_dropped
@@ -795,7 +978,7 @@ def generate_notes(
             title,
         )
         edit_raw = run_stage(f"edit{rnd}", sys3, user3, efforts["edit"], max_tokens, f"notes.edit{rnd}.raw.json")
-        theme_doc = _normalize_theme_doc(
+        theme_doc, lecture_doc = _normalize_theme_doc(
             edit_raw,
             existing_theme=existing_theme,
             lecture_entry=lecture_entry,
@@ -803,12 +986,15 @@ def generate_notes(
             teacher=teacher,
             theme=theme,
             year=year,
+            draft=draft,
         )
         theme_report = build_quality_report(theme_doc, transcript, analysis, check_summary=True)
         write_json(out_dir / f"notes.edit{rnd}.json", theme_doc)
+        write_json(out_dir / f"notes.edit{rnd}.lecture.json", lecture_doc)
         write_json(out_dir / f"notes.quality.edit{rnd}.json", theme_report)
         print(
             f"  edit{rnd}: sections={len(theme_doc.get('sections') or [])} "
+            f"lecture_sections={len(lecture_doc.get('sections') or [])} "
             f"bullets={theme_report['counts']['body_bullets']} summary={len(theme_doc.get('summary') or [])} "
             f"exam={len(theme_doc.get('exam', {}).get('will', []))}+{len(theme_doc.get('exam', {}).get('wont', []))} "
             f"warnings={theme_report['severity'].get('warning', 0)} duplicates={len(theme_report.get('duplicate_bullets') or [])} "
@@ -816,6 +1002,7 @@ def generate_notes(
         )
         if best_theme is None or report_score(theme_report) <= report_score(best_report):
             best_theme = theme_doc
+            best_lecture = lecture_doc
             best_report = theme_report
             best_round = rnd
             final_raw_resp = edit_raw
@@ -824,8 +1011,10 @@ def generate_notes(
             break
 
     theme_doc = best_theme
+    lecture_doc = best_lecture or draft
     final_report = best_report
     write_json(notes_path, theme_doc)
+    write_json(out_dir / "lecture.json", lecture_doc)
     write_json(out_dir / "notes.quality.json", final_report)
     if final_raw_resp is not None:
         write_json(out_dir / "notes.raw.json", final_raw_resp)
@@ -891,6 +1080,97 @@ def generate_notes(
     print(f"  quality before: {meta['quality_before']}")
     print(f"  quality after:  {meta['quality_after']}")
     return theme_doc
+
+
+def merge_lecture_into_theme(
+    *,
+    transcript: dict,
+    lecture_doc: dict,
+    existing_theme: dict,
+    style_path: Path,
+    subject: str,
+    teacher: str,
+    theme: str,
+    year,
+    title: str = "",
+    factcheck_context: str = "",
+    effort: str = "high",
+    max_tokens: int = 96000,
+    stage: str = "edit-merge",
+) -> dict:
+    """Merge already-finalized per-lecture pure notes into a theme (used for rebuild/reprocess)."""
+    api_key = os.environ.get("OPENCODE_API_KEY", "").strip()
+    base_url = os.environ.get("OPENCODE_BASE_URL", "https://opencode.ai/inference/go/openai/v1").strip()
+    model = os.environ.get("OPENCODE_MODEL", ALLOWED_MODEL).strip()
+    effort = (effort or "high").strip().lower()
+    if not api_key:
+        raise RuntimeError("OPENCODE_API_KEY is missing")
+    if model != ALLOWED_MODEL:
+        raise RuntimeError(f"OPENCODE_MODEL must be {ALLOWED_MODEL!r}; refusing {model!r}")
+    if effort not in ALLOWED_EFFORTS:
+        raise RuntimeError(f"unsupported reasoning effort {effort!r}")
+
+    style_guide = style_path.read_text(encoding="utf-8")
+    transcript_text = _transcript_text(transcript)
+    draft = {
+        "title": _text(lecture_doc.get("title")) or title or "Výpisky z přednášky",
+        "sections": lecture_doc.get("sections") or [],
+        "exam_flags": lecture_doc.get("exam_flags") or [],
+    }
+    report = build_quality_report(draft, transcript, None, check_summary=False)
+    lecture_entry = {
+        "id": _text(lecture_doc.get("lecture_id")) or title or "lecture",
+        "title": draft["title"],
+        "date": _text(lecture_doc.get("date")),
+        "theme": theme,
+    }
+    system, user = _build_editor_prompts(
+        transcript_text,
+        draft,
+        existing_theme or {},
+        factcheck_context or "",
+        report,
+        style_guide,
+        subject,
+        teacher,
+        theme,
+        year,
+        title,
+    )
+    r, elapsed = _call_opencode(
+        api_key=api_key,
+        base_url=base_url,
+        system=system,
+        user=user,
+        effort=effort,
+        max_tokens=max_tokens,
+        stage=stage,
+    )
+    if r.status_code != 200:
+        raise RuntimeError(f"OpenCode Go HTTP {r.status_code}: {r.text[:500]}")
+    data = r.json()
+    choices = data.get("choices") or []
+    if not choices:
+        raise RuntimeError("OpenCode Go response has no choices")
+    content = (choices[0].get("message") or {}).get("content") or ""
+    raw = _extract_json(content)
+    theme_doc, new_lecture_doc = _normalize_theme_doc(
+        raw,
+        existing_theme=existing_theme or {},
+        lecture_entry=lecture_entry,
+        subject=subject,
+        teacher=teacher,
+        theme=theme,
+        year=year,
+        draft=draft,
+    )
+    meta = {
+        "model": data.get("model"),
+        "elapsed": round(elapsed, 2),
+        "usage": _usage_short(data.get("usage") or {}),
+        "finish_reason": choices[0].get("finish_reason"),
+    }
+    return {"theme_doc": theme_doc, "lecture_doc": new_lecture_doc, "meta": meta}
 
 
 def main() -> None:

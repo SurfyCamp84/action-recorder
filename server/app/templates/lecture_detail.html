@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% from "_notes.html" import render_sections %}
+{% block title %}{{ lecture.title or 'Lecture' }} · Lecture Notes{% endblock %}
+{% block content %}
+<p class="small"><a href="/lectures">← Lectures</a></p>
+<h1>{{ lecture.title or '(untitled lecture)' }}</h1>
+<p class="sub">
+  {{ lecture.subject_name }} · {{ lecture.theme_name or 'no theme yet' }} · {{ lecture.year }} ·
+  <span class="badge {{ lecture.status }}">{{ lecture.status }}</span>
+  {% if lecture.recorded_at %} · {{ lecture.recorded_at }}{% endif %}
+</p>
+{% if msg %}<div class="flash">{{ msg }}</div>{% endif %}
+{% if lecture.error %}<div class="error">{{ lecture.error }}</div>{% endif %}
+
+<div class="panel">
+  <div class="row">
+    <div>
+      <h2 style="margin-top:0">Actions</h2>
+      <form class="inline" method="post" action="/lectures/{{ lecture.id }}/reprocess">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="btn primary" type="submit">Reprocess notes</button>
+      </form>
+      {% if lecture.status == 'done' %}
+        <a class="btn" href="/hodiny/{{ lecture.id }}">Open in Hodiny</a>
+      {% endif %}
+      <a class="btn" href="/api/lectures/{{ lecture.id }}/notes.docx">Download notes.docx</a>
+    </div>
+    <div style="flex:2">
+      <h2 style="margin-top:0">Theme</h2>
+      <form class="row" method="post" action="/lectures/{{ lecture.id }}/theme">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div>
+          <label>Bigger theme (auto-suggested; edit to correct)</label>
+          <input name="theme_name" value="{{ lecture.theme_name }}" list="theme-list" placeholder="e.g. Romantismus">
+          <datalist id="theme-list">{% for t in themes %}<option value="{{ t.name }}">{% endfor %}</datalist>
+        </div>
+        <div style="flex:0"><button class="btn" type="submit">Save theme &amp; reprocess</button></div>
+      </form>
+    </div>
+  </div>
+  {% if job %}
+    <p class="small muted" style="margin-top:14px">Latest job #{{ job.id }}: <span class="badge {{ job.status }}">{{ job.status }}</span> · {{ job.stage }} · {{ job.progress }}{% if job.error %} · <span style="color:var(--danger)">{{ job.error[:160] }}</span>{% endif %}</p>
+  {% endif %}
+</div>
+
+<div class="panel">
+  <h2 style="margin-top:0">Audio</h2>
+  {% if lecture.segments %}
+    <audio controls preload="none" src="/lectures/{{ lecture.id }}/audio" style="width:100%"></audio>
+    <p class="small muted">{{ lecture.segments }} segment(s) · {{ '%.1f'|format(lecture.duration or 0) }} s</p>
+  {% else %}
+    <p class="muted">No audio segments uploaded yet.</p>
+  {% endif %}
+</div>
+
+<div class="panel">
+  <h2 style="margin-top:0">Per-lecture pure notes (Hodiny tab)</h2>
+  {% if note_doc and note_doc.sections %}
+    {{ render_sections(note_doc.sections) }}
+  {% elif lecture.status in ['queued','processing','created','uploading'] %}
+    <p class="muted">Notes are not ready yet. Refresh after the worker finishes.</p>
+  {% else %}
+    <p class="muted">No notes yet.</p>
+  {% endif %}
+</div>
+
+<div class="panel">
+  <h2 style="margin-top:0">Internal exam cues (feed theme K testu)</h2>
+  {% if flags %}
+  <table>
+    <thead><tr><th>Topic</th><th>Quote</th><th>Reason</th><th>Confidence</th><th>Time</th></tr></thead>
+    <tbody>
+    {% for f in flags %}
+      <tr>
+        <td>{{ f.topic }}</td>
+        <td>„{{ f.quote }}“</td>
+        <td>{{ f.reason }}</td>
+        <td>{{ '%.2f'|format(f.confidence or 0) }}</td>
+        <td class="small">{{ '%.0f'|format(f.start or 0) }}s</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">No exam cues recorded.</p>{% endif %}
+</div>
+
+<div class="panel">
+  <h2 style="margin-top:0">Transcript</h2>
+  {% if transcript %}
+    <p class="small muted">{{ transcript.model }} · {{ transcript.language }} · {{ transcript.segments|length }} segments · source {{ transcript.source_lufs }} LUFS → {{ transcript.normalized_lufs }} LUFS</p>
+    <div class="pre">{% for s in transcript.segments %}<div><span class="mono">[{{ '%02d:%02d'|format((s.start|int)//60, (s.start|int)%60) }}]</span> {{ s.text }}</div>{% endfor %}</div>
+  {% else %}
+    <p class="muted">No transcript yet.</p>
+  {% endif %}
+</div>
+{% endblock %}

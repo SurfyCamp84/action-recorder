@@ -1,0 +1,51 @@
+{% macro render_sections(sections) %}
+  {% for sec in sections %}
+    <section class="note-section">
+      <h3>{{ sec.heading }}</h3>
+      <ul class="notes">
+        {% for b in sec.bullets %}
+          <li>{{ b.text|md_bold|safe }}
+            {% if b.subbullets %}
+              <ul>
+                {% for sub in b.subbullets %}<li>{{ sub|md_bold|safe }}</li>{% endfor %}
+              </ul>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endfor %}
+{% endmacro %}
+
+{% macro render_summary(summary) %}
+  {% if summary %}
+    <h3>Shrnutí</h3>
+    <ul class="notes">
+      {% for x in summary %}<li>{{ x|md_bold|safe }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+{% endmacro %}
+
+{% macro render_exam(exam) %}
+  {% set will = exam.get('will', []) if exam else [] %}
+  {% set wont = exam.get('wont', []) if exam else [] %}
+  {% if will or wont %}
+    <h3>K testu</h3>
+    <ul class="notes">
+      {% if will %}
+        <li><strong>bude u testu</strong>
+          <ul>
+            {% for it in will %}<li><strong>{{ it.topic }}</strong>{% if it.detail %} – {{ it.detail }}{% endif %}</li>{% endfor %}
+          </ul>
+        </li>
+      {% endif %}
+      {% if wont %}
+        <li><strong>nebude u testu</strong>
+          <ul>
+            {% for it in wont %}<li><strong>{{ it.topic }}</strong>{% if it.detail %} – {{ it.detail }}{% endif %}</li>{% endfor %}
+          </ul>
+        </li>
+      {% endif %}
+    </ul>
+  {% endif %}
+{% endmacro %}

@@ -6,11 +6,11 @@ Plain Python CLI: audio → Groq Whisper → web fact-check → multi-pass DeepS
 
 `notes.py` produces **pure výpisky** (headings + hyphen bullets, bold inline terms, definitions inline) and merges them into one big document per **year**, organised by **bigger themes** (e.g. `2026` → `Romantismus`):
 
-1. **analysis** — extract entities (canonical names, `spoken_as` ASR forms, merged facts), definitions, exam cues and uncertainties from the transcript. No Q&A, no summary, no glossary.
+1. **analysis** — extract entities (canonical names, `spoken_as` ASR forms, merged facts), definitions, exam cues and uncertainties from the transcript. No Q&A, no summary, no glossary. Long transcripts (90-min lectures) are split into ~15–20 min chunks, analyzed per chunk and merged (entities deduped by canonical name, cues/definitions merged) — map-reduce.
 2. **factcheck (web)** — `factcheck.py` queries Wikipedia (cs/en) and DuckDuckGo (parallel, cached) for checkable names/terms and builds a verified-facts context. The model uses it only to fix obvious ASR/name/title/date errors; sources stay in `factcheck.json`.
 3. **compose** — style guide + analysis + verified facts + transcript → draft pure notes (`sections` + internal `exam_flags`).
 4. **quality report** (`quality.py`) — deterministic checks: repeated entities across sections, repeated bold terms, near-duplicate bullets, repeated phrases, summary/body overlap, weak/too-short/unverifiable exam flags. It never edits notes.
-5. **edit / merge** — strict editor merges the new lecture into the existing theme notes (if any), dedupes repeated entities/facts across lectures, keeps all substantive content, and writes the final theme doc: `sections`, theme `summary` (2–4 bullets, at the end of the theme), and one consolidated `exam` section (`will` = bude u testu, `wont` = nebude u testu, at the very end of the theme). A second editor round runs only if the quality gate still fails; the better-scoring result is kept.
+5. **edit / merge** — strict editor merges the new lecture into the existing theme notes (if any), dedupes repeated entities/facts across lectures, keeps all substantive content, and writes the final theme doc: `sections`, theme `summary` (2–4 bullets, at the end of the theme), and one consolidated `exam` section (`will` = bude u testu, `wont` = nebude u testu, at the very end of the theme). It also returns `lecture_sections` — finalized pure notes for just this lecture (stored as `lecture.json` for the Hodiny tab). A second editor round runs only if the quality gate still fails; the better-scoring result is kept. The server also uses `merge_lecture_into_theme()` to rebuild a theme safely when a lecture is reprocessed or moved to another theme.
 6. **verify** — schema normalisation + verbatim exam-flag quote verification against the transcript; final quality report; `year.json` updated.
 
 The final notes content is written by the model editor pass, never hand-patched by code. No Q&A / "Na co se zeptat" / glossary sections are generated.
@@ -58,10 +58,12 @@ notes.analysis.raw.json
 factcheck.json             # web queries + sources + verified context
 factcheck.cache.json
 lecture.json               # current lecture pure notes + internal exam_flags
-notes.draft.json           # pass 2: draft pure notes
-notes.draft.raw.json
+lecture.json               # finalized pure notes for this lecture only (Hodiny tab) + internal exam_flags
+lecture.draft.json         # draft pure notes before editor cleanup
+notes.draft.json           # pass 2 draft (legacy path) / notes.draft.raw.json
 notes.quality.draft.json   # deterministic quality report on draft
 notes.edit1.json           # pass 3: editor output (theme doc); edit2 if quality gate fails
+notes.edit1.lecture.json   # finalized per-lecture pure notes from editor round
 notes.edit1.raw.json
 notes.quality.edit1.json
 notes.json                 # final merged theme doc (sections, summary, exam, lectures)

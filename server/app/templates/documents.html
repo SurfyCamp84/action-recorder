@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Výpisky · Lecture Notes{% endblock %}
+{% block content %}
+<h1>Výpisky</h1>
+<p class="sub">Yearly subject documents. Each theme merges all its lectures and ends with Shrnutí + K testu.</p>
+
+<form class="panel row" method="get" action="/documents">
+  <div style="flex:0 0 160px">
+    <label>Year</label>
+    <input name="year" value="{{ year }}">
+  </div>
+  <div style="flex:0"><button class="btn" type="submit">Show year</button></div>
+</form>
+
+<div class="panel">
+  {% if docs %}
+  <table>
+    <thead><tr><th>Subject</th><th>Themes</th><th>Updated</th><th></th></tr></thead>
+    <tbody>
+    {% for d in docs %}
+      <tr>
+        <td><a href="/documents/{{ d.id }}"><strong>{{ d.subject_name }}</strong></a></td>
+        <td>
+          {% for t in d.themes %}
+            <a class="badge" href="/themes/{{ t.id }}">{{ t.name }} (v{{ t.version }})</a>
+          {% else %}
+            <span class="muted">no themes yet</span>
+          {% endfor %}
+        </td>
+        <td class="small">{{ d.updated_at }}</td>
+        <td>
+          <a class="btn small" href="/documents/{{ d.id }}">Open</a>
+          <a class="btn small" href="/documents/{{ d.id }}/download?format=pdf">PDF</a>
+          <a class="btn small" href="/documents/{{ d.id }}/download?format=docx">DOCX</a>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">No year documents for {{ year }}.</p>{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "_notes.html" import render_sections, render_summary, render_exam %}
+{% block title %}{{ doc.subject }} {{ doc.year }} · Výpisky{% endblock %}
+{% block content %}
+<p class="small"><a href="/documents?year={{ doc.year }}">← Výpisky {{ doc.year }}</a></p>
+<h1>{{ doc.subject }} {{ doc.year }}</h1>
+<p class="sub">Merged pure notes by bigger theme. Each theme ends with Shrnutí and a single K testu section.</p>
+
+<div class="panel">
+  <div class="row">
+    <div>
+      <a class="btn primary" href="/documents/{{ yd.id }}/download?format=pdf">Download PDF</a>
+      <a class="btn" href="/documents/{{ yd.id }}/download?format=docx">Download DOCX</a>
+      <a class="btn" href="/documents/{{ yd.id }}/download?format=md">Markdown</a>
+    </div>
+  </div>
+</div>
+
+{% if doc.themes %}
+  {% for theme in doc.themes %}
+  <div class="panel theme-block">
+    <h2 style="margin-top:0">{{ theme.theme }}</h2>
+    <p class="small muted">{{ theme.lectures|length }} lecture(s) · {{ theme.sections|length }} sections</p>
+    {{ render_sections(theme.sections) }}
+    {{ render_summary(theme.summary) }}
+    {{ render_exam(theme.exam) }}
+  </div>
+  {% endfor %}
+{% else %}
+  <div class="panel"><p class="muted">No themes in this document yet. Process a lecture first.</p></div>
+{% endif %}
+{% endblock %}

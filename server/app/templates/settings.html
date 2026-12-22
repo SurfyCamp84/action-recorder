@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Settings · Lecture Notes{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+<p class="sub">Environment configuration and device tokens. Secrets stay in `/etc/lecture-notes.env`.</p>
+{% if msg %}<div class="flash">{{ msg }}</div>{% endif %}
+{% if new_token %}
+<div class="panel" style="border-color:var(--brand)">
+  <h2 style="margin-top:0">New device token (copy now — shown once)</h2>
+  <div class="pre mono">{{ new_token }}</div>
+  <p class="small muted">Paste this into the Android app Settings → Device token. Server URL is your Tailscale HTTPS URL.</p>
+</div>
+{% endif %}
+
+<div class="panel">
+  <h2 style="margin-top:0">Runtime</h2>
+  <table>
+    <tbody>
+      <tr><th>Version</th><td>{{ info.version }}</td></tr>
+      <tr><th>Data directory</th><td class="mono">{{ info.data_dir }}</td></tr>
+      <tr><th>Database</th><td class="mono">{{ info.db_url }}</td></tr>
+      <tr><th>Notes model</th><td>{{ info.model }} (effort {{ info.effort }})</td></tr>
+      <tr><th>Seed year</th><td>{{ info.seed_year }}</td></tr>
+      <tr><th>Groq key</th><td>{{ 'configured' if info.groq_configured else 'MISSING' }}</td></tr>
+      <tr><th>OpenCode Go key</th><td>{{ 'configured' if info.opencode_configured else 'MISSING' }}</td></tr>
+      <tr><th>Style guide</th><td class="mono">{{ info.style_path }}</td></tr>
+      <tr><th>Public URL</th><td>{{ info.public_url or 'not set (Tailscale Serve URL)' }}</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="panel">
+  <h2 style="margin-top:0">Devices</h2>
+  <form method="post" action="/devices" class="row">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div><label>New device name</label><input name="name" value="Android phone"></div>
+    <div style="flex:0"><button class="btn primary" type="submit">Create device token</button></div>
+  </form>
+  <table style="margin-top:14px">
+    <thead><tr><th>#</th><th>Name</th><th>Created</th><th>Last seen</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+    {% for d in devices %}
+      <tr>
+        <td>{{ d.id }}</td>
+        <td>{{ d.name }}</td>
+        <td class="small">{{ d.created_at }}</td>
+        <td class="small">{{ d.last_seen or '—' }}</td>
+        <td>{% if d.revoked_at %}<span class="badge error">revoked</span>{% else %}<span class="badge ok">active</span>{% endif %}</td>
+        <td>
+          {% if not d.revoked_at %}
+          <form class="inline" method="post" action="/devices/{{ d.id }}/revoke">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="btn small danger" type="submit">Revoke</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}<tr><td colspan="6" class="muted">No devices yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

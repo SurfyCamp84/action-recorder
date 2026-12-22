@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Subjects · Lecture Notes{% endblock %}
+{% block content %}
+<h1>Subjects</h1>
+<p class="sub">Seeded 2026 subjects and their main teachers (speakers/lab teachers are ignored).</p>
+<div class="panel">
+  <table>
+    <thead><tr><th>Subject</th><th>Main teacher</th><th>Lectures</th><th></th></tr></thead>
+    <tbody>
+    {% for s in subjects %}
+      <tr>
+        <td><strong>{{ s.name }}</strong></td>
+        <td>{{ s.teacher.name if s.teacher else '—' }}</td>
+        <td>{{ counts[s.id] }}</td>
+        <td><a class="btn small" href="/hodiny?subject_id={{ s.id }}">Hodiny</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

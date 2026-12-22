@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Lectures · Lecture Notes{% endblock %}
+{% block content %}
+<h1>Lectures</h1>
+<p class="sub">All recorded lectures. Individual lecture notes live in <a href="/hodiny">Hodiny</a>.</p>
+
+<form class="panel row" method="get" action="/lectures">
+  <div>
+    <label>Subject</label>
+    <select name="subject_id">
+      <option value="">All subjects</option>
+      {% for s in subjects %}<option value="{{ s.id }}" {{ 'selected' if selected_subject == s.id }}>{{ s.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div>
+    <label>Status</label>
+    <select name="status">
+      <option value="">Any</option>
+      {% for st in ['created','uploading','queued','processing','done','error'] %}
+      <option value="{{ st }}" {{ 'selected' if selected_status == st }}>{{ st }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div style="flex:0"><button class="btn" type="submit">Filter</button></div>
+</form>
+
+<div class="panel">
+  {% if lectures %}
+  <table>
+    <thead><tr><th>Lecture</th><th>Subject</th><th>Theme</th><th>Status</th><th>Recorded</th><th>Segments</th><th></th></tr></thead>
+    <tbody>
+    {% for l in lectures %}
+      <tr>
+        <td><a href="/lectures/{{ l.id }}">{{ l.title or '(untitled)' }}</a></td>
+        <td>{{ l.subject_name }}</td>
+        <td>{{ l.theme_name or '—' }}</td>
+        <td><span class="badge {{ l.status }}">{{ l.status }}</span></td>
+        <td class="small">{{ l.recorded_at or l.created_at }}</td>
+        <td>{{ l.segments }}</td>
+        <td>
+          <a class="btn small" href="/lectures/{{ l.id }}">Detail</a>
+          {% if l.status == 'done' %}<a class="btn small" href="/hodiny/{{ l.id }}">Hodiny</a>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">No lectures match.</p>{% endif %}
+</div>
+{% endblock %}

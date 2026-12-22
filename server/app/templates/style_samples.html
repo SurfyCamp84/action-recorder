@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Style samples · Lecture Notes{% endblock %}
+{% block content %}
+<h1>Style samples</h1>
+<p class="sub">Upload past notes to guide the style guide/excerpts (Phase 3).</p>
+{% if msg %}<div class="flash">{{ msg }}</div>{% endif %}
+<div class="panel">
+  <form method="post" action="/style-samples" enctype="multipart/form-data" class="row">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div>
+      <label>File (pdf/txt/md/docx)</label>
+      <input type="file" name="file" accept=".pdf,.txt,.md,.docx" required>
+    </div>
+    <div>
+      <label>Subject (optional)</label>
+      <select name="subject_id">
+        <option value="">—</option>
+        {% for s in subjects %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div style="flex:0"><button class="btn primary" type="submit">Upload</button></div>
+  </form>
+</div>
+<div class="panel">
+  {% if samples %}
+  <table>
+    <thead><tr><th>File</th><th>Subject</th><th>Extracted</th><th>Uploaded</th></tr></thead>
+    <tbody>
+    {% for s in samples %}
+      <tr>
+        <td>{{ s.filename }}</td>
+        <td>{{ s.subject_id or '—' }}</td>
+        <td class="small">{{ (s.extracted_text or '')[:160] }}</td>
+        <td class="small">{{ s.created_at }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">No style samples yet.</p>{% endif %}
+</div>
+{% endblock %}

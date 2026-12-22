@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "_notes.html" import render_sections, render_summary, render_exam %}
+{% block title %}{{ theme.theme }} · {{ theme.subject }} {{ theme.year }}{% endblock %}
+{% block content %}
+<p class="small"><a href="/documents">← Výpisky</a></p>
+<h1>{{ theme.theme }}</h1>
+<p class="sub">{{ theme.subject }} {{ theme.year }} · merged theme · v{{ theme_row.current_version }} · {{ theme.lectures|length }} lecture(s)</p>
+{% if msg %}<div class="flash">{{ msg }}</div>{% endif %}
+
+<div class="panel">
+  <h2 style="margin-top:0">Merged pure notes</h2>
+  {{ render_sections(theme.sections) }}
+  {{ render_summary(theme.summary) }}
+  {{ render_exam(theme.exam) }}
+</div>
+
+<div class="panel">
+  <h2 style="margin-top:0">Lectures in this theme</h2>
+  <ul class="notes">
+    {% for l in theme.lectures %}
+      <li><a href="/lectures/{{ l.id }}">{{ l.title }}</a> <span class="muted small">{{ l.date }}</span> · <a href="/hodiny/{{ l.id }}">Hodiny notes</a></li>
+    {% else %}<li class="muted">No lectures linked.</li>{% endfor %}
+  </ul>
+</div>
+
+<div class="panel">
+  <h2 style="margin-top:0">Version history (rollback)</h2>
+  <table>
+    <thead><tr><th>Version</th><th>Created</th><th>Model</th><th>Sections</th><th></th></tr></thead>
+    <tbody>
+    {% for v in versions %}
+      <tr>
+        <td>v{{ v.version }}{% if v.version == theme_row.current_version %} <span class="badge ok">current</span>{% endif %}</td>
+        <td class="small">{{ v.created_at }}</td>
+        <td class="small">{{ v.model }}</td>
+        <td>{{ (v.notes_json or [])|length }}</td>
+        <td>
+          {% if v.version != theme_row.current_version %}
+          <form class="inline" method="post" action="/themes/{{ theme_row.id }}/restore">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="version" value="{{ v.version }}">
+            <button class="btn small" type="submit">Restore</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}<tr><td colspan="5" class="muted">No versions.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

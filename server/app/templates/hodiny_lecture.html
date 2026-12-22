@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% from "_notes.html" import render_sections %}
+{% block title %}{{ note.title or lecture.title }} · Hodiny{% endblock %}
+{% block content %}
+<p class="small"><a href="/hodiny?subject_id={{ lecture.subject_id }}">← {{ lecture.subject_name }}</a></p>
+<h1>{{ note.title or lecture.title or '(untitled lecture)' }}</h1>
+<p class="sub">{{ lecture.subject_name }} · {{ lecture.theme_name or '—' }} · {{ lecture.recorded_at or lecture.created_at }}</p>
+
+<div class="panel">
+  {{ render_sections(note_doc.sections or []) }}
+</div>
+
+<div class="row" style="justify-content:space-between">
+  <div>
+    {% if prev_lec %}<a class="btn" href="/hodiny/{{ prev_lec.id }}">← Previous lecture</a>{% endif %}
+  </div>
+  <div>
+    {% if next_lec %}<a class="btn" href="/hodiny/{{ next_lec.id }}">Next lecture →</a>{% endif %}
+  </div>
+</div>
+{% endblock %}

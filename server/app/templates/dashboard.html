@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Review queue · Lecture Notes{% endblock %}
+{% block content %}
+<h1>Review queue</h1>
+<p class="sub">Lectures needing attention and the latest processing state.</p>
+
+<div class="cards">
+  <div class="card"><div class="num">{{ counts.pending }}</div><div class="label">Needs review</div></div>
+  <div class="card"><div class="num">{{ counts.done }}</div><div class="label">Done</div></div>
+  <div class="card"><div class="num">{{ counts.lectures }}</div><div class="label">Lectures</div></div>
+  <div class="card"><div class="num">{{ counts.documents }}</div><div class="label">Year documents</div></div>
+  <div class="card"><div class="num">{{ counts.subjects }}</div><div class="label">Subjects</div></div>
+</div>
+
+<div class="panel">
+  <h2 style="margin-top:0">Needs review</h2>
+  {% if pending %}
+  <table>
+    <thead><tr><th>Lecture</th><th>Subject</th><th>Theme</th><th>Status</th><th>Recorded</th><th></th></tr></thead>
+    <tbody>
+    {% for l in pending %}
+      <tr>
+        <td><a href="/lectures/{{ l.id }}">{{ l.title or '(untitled)' }}</a>{% if l.error %}<div class="small" style="color:var(--danger)">{{ l.error[:120] }}</div>{% endif %}</td>
+        <td>{{ l.subject_name }}</td>
+        <td>{{ l.theme_name or '—' }}</td>
+        <td><span class="badge {{ l.status }}">{{ l.status }}</span></td>
+        <td class="small">{{ l.recorded_at or l.created_at }}</td>
+        <td><a class="btn small" href="/lectures/{{ l.id }}">Open</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <p class="muted">Nothing pending. Record a lecture on the phone and upload it.</p>
+  {% endif %}
+</div>
+
+<div class="panel">
+  <h2 style="margin-top:0">Recent lectures</h2>
+  {% if recent %}
+  <table>
+    <thead><tr><th>Lecture</th><th>Subject</th><th>Theme</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+    {% for l in recent %}
+      <tr>
+        <td><a href="/lectures/{{ l.id }}">{{ l.title or '(untitled)' }}</a></td>
+        <td>{{ l.subject_name }}</td>
+        <td>{{ l.theme_name or '—' }}</td>
+        <td><span class="badge {{ l.status }}">{{ l.status }}</span></td>
+        <td>
+          {% if l.status == 'done' %}<a class="btn small" href="/hodiny/{{ l.id }}">Hodiny notes</a>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">No lectures yet.</p>{% endif %}
+</div>
+
+<div class="panel">
+  <h2 style="margin-top:0">Recent jobs</h2>
+  {% if jobs %}
+  <table>
+    <thead><tr><th>#</th><th>Lecture</th><th>Stage</th><th>Status</th><th>Progress</th><th>Error</th></tr></thead>
+    <tbody>
+    {% for j in jobs %}
+      <tr>
+        <td>{{ j.id }}</td>
+        <td>{% if j.lecture_id %}<a href="/lectures/{{ j.lecture_id }}">{{ j.lecture_id[:8] }}</a>{% else %}—{% endif %}</td>
+        <td>{{ j.stage }}</td>
+        <td><span class="badge {{ j.status }}">{{ j.status }}</span></td>
+        <td class="small">{{ j.progress }}</td>
+        <td class="small" style="color:var(--danger)">{{ (j.error or '')[:100] }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">No jobs yet.</p>{% endif %}
+</div>
+{% endblock %}
