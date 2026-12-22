@@ -4,7 +4,7 @@ A personal Czech lecture recorder and note-taking pipeline.
 
 Record a lecture on an Android phone with the screen off, upload it to a homelab LXC over Tailscale, transcribe it with **Groq Whisper**, generate notes in your own style with **DeepSeek via OpenCode Go**, and read the notes/transcript by teacher and subject in the web UI or app.
 
-**Status:** planning v0.4.0 — Phase 0 complete (pure notes in year/theme docs, web factcheck, loud audio, fast pipeline).  
+**Status:** planning v0.4.1 — Phase 0 complete; plan updated for yearly subject docs + Hodiny lecture review tab.  
 **Docs:** [PLAN.md](PLAN.md) · [PROGRESS.md](PROGRESS.md)  
 **Repo:** [SurfyCamp84/action-recorder](https://github.com/SurfyCamp84/action-recorder)
 
@@ -97,10 +97,10 @@ The same install script works on a plain Debian/Ubuntu LXC, VM, or bare metal ho
 | Phase | What |
 |---|---|
 | **0. Quality spike** | Plain recorder + Python CLI: Groq → multi-pass pure notes (analysis → web factcheck → draft → quality report → editor merge) → PDF/HTML/DOCX year document with bigger themes, per-theme summary and one exam section at the end. No app, no web UI. |
-| **1. Server + review UI + installer** | FastAPI, SQLite, worker, upload, chunked Groq, transcript, notes, DOCX, review queue, TUI one-line Proxmox installer (CPU/RAM/swap/disk settings), portable Debian/Ubuntu install. |
+| **1. Server + review UI + installer** | FastAPI, SQLite, worker, upload, chunked Groq, transcript, notes, DOCX, yearly subject documents (AI merges lectures into bigger themes; theme `Shrnutí` + single `K testu` at end; version history/rollback), **Hodiny** tab (per-lecture pure notes by subject), review queue, TUI one-line Proxmox installer (CPU/RAM/swap/disk settings), portable Debian/Ubuntu install. |
 | **2. Android recorder** | FGS recording, 5-min segments, upload queue, library/status. |
 | **3. Style + exam flags** | Style guide/template, keyterms, map-reduce notes, verified flags, teacher/subject metadata. |
-| **4. Phone viewer** | Read-only notes/transcript/playback in the app. |
+| **4. Phone viewer** | Read-only yearly subject docs + Hodiny lecture review tab (per-lecture pure notes), playback. |
 | **5. Optional diarization** | ElevenLabs Scribe or pyannote, only if student talk pollutes the notes. |
 
 ---

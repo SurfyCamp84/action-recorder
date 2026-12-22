@@ -1,7 +1,7 @@
 # Action Recorder — Progress
 
-Status: v0.4.0 — Phase 0 complete; pure notes in year/theme docs, web factcheck, loud audio, fast pipeline; user review pending
-Last updated: 2026-12-21
+Status: v0.4.1 — Phase 0 complete; plan updated for yearly subject docs + Hodiny lecture review tab; user review pending
+Last updated: 2026-12-22
 Plan: `PLAN.md`
 
 > This project pivoted from the earlier "school meeting action log" idea to a personal Czech lecture recorder + homelab notes pipeline.
@@ -27,6 +27,9 @@ Plan: `PLAN.md`
 | 2026-12-21 | **Web fact-check** via Wikipedia (cs/en) + DuckDuckGo fallback (parallel, cached); model only corrects obvious ASR/name/date errors, sources stay in `factcheck.json` | User: fact-check inconsistencies using web search / verified sources |
 | 2026-12-21 | **Audio loudness:** two-pass loudnorm to ≈ −14 LUFS (TP ≤ −1.5 dBTP), 16 kHz mono FLAC; log source/normalized LUFS | User: quiet audio should be louder for the AI |
 | 2026-12-21 | **Speed:** target ~10–12 min/lecture without quality loss; allowed efforts `low`/`high`/`max` (default `high`); keep `deepseek-v4.1-flash`, ask/tell before any model change | User: 21 min too long; model can take more time but optimize; low effort allowed; free OpenCode Go model only after asking |
+| 2026-12-22 | **Yearly subject documents:** one persistent document per **year + subject** (e.g. `Čeština 2026`) with bigger themes; each new lecture is merged by the AI into its existing theme doc (not a separate doc per lecture); theme versions kept for rollback | User: lectures should build on top of existing docs; yearly docs not by lecture |
+| 2026-12-22 | **Exam review only at end of whole theme:** single `K testu` section (`bude` / `nebude u testu`) last in each theme, expanded/deduped as lectures arrive; per-lecture cues internal only | User: test review only at end of the whole téma, AI expands it as lectures go by |
+| 2026-12-22 | **Hodiny tab:** separate per-subject chronological list of individual lectures; each shows finalized pure lecture notes only (no exam/test section, no theme summary, no merged content) so the previous lecture can be reviewed before the next one | User: separate tab with notes by lecture sorted by předmět without test/extra stuff |
 | 2026-12-09 | Style: style guide + template + 1–2 short excerpts | More reliable than cloning from few samples |
 | 2026-12-09 | Exam flags: explicit cues + repetition, quote + timestamp, human-confirmed | Avoid invented exam predictions |
 | 2026-12-09 | Organization: teacher + subject | Matches how lectures are reviewed |
@@ -84,7 +87,8 @@ Plan: `PLAN.md`
 
 ## 3. Current state
 
-- `PLAN.md` at v0.4.0; two apps, speaker labeling deferred, Phase 0 complete with pure notes in a year/theme document.
+- `PLAN.md` at v0.4.1; two apps, speaker labeling deferred, Phase 0 complete with pure notes in a year/theme document. Plan now includes yearly **year+subject** documents built incrementally by AI merge (versioned/rollback), theme-level `Shrnutí` + single `K testu` at the end expanded as lectures arrive, and a separate **Hodiny** tab with per-lecture pure notes only, grouped by subject.
+- Phase 0 currently stores `lecture.json` from the compose draft and the merged theme doc; the planned finalized per-lecture snapshot for the Hodiny tab + theme version history are Phase 1 implementation items (editor pass should also output the finalized pure notes for just the current lecture).
 - `phase0/` scripts: `common.py`, `transcribe.py`, `notes.py` (analysis → factcheck → compose → quality → editor merge → verify), `quality.py` (deterministic checks), `factcheck.py` (web fact-check), `render.py`, `pipeline.py`, `style_guide.md`, `requirements.txt`, `README.md`.
 - `.env` exists with mode 600 and is git-ignored; `OPENCODE_MODEL=deepseek-v4.1-flash`, `OPENCODE_REASONING_EFFORT=high`, `AUDIO_TARGET_LUFS=-14`; keys tested; no keys in git.
 - Sample and style PDF are stored under `samples/` (git-ignored). Tools installed: ffmpeg, pandoc, pip, venv, requests, python-docx, python-dotenv, LibreOffice Writer 24.2, fonts-comfortaa.
@@ -136,7 +140,8 @@ Plan: `PLAN.md`
 
 ### Then
 
-- [ ] Scaffold `server/` (FastAPI, SQLite, worker, web UI) with year/theme documents.
+- [ ] Scaffold `server/` (FastAPI, SQLite, worker, web UI) with yearly subject documents (`year_documents`, `themes`, `theme_versions`), AI incremental theme merge, `Hodiny` per-lecture review tab, and finalized per-lecture pure-note snapshots.
+- [ ] Update the notes editor pass to output both finalized per-lecture pure notes (Hodiny tab) and the merged theme doc; keep theme version history/rollback.
 - [ ] Deploy the LXC + Tailscale.
 - [ ] Build upload + review queue + notes + DOCX.
 - [ ] Write the universal installer: `scripts/ct/lecture-notes.sh` (Proxmox TUI: CPU/RAM/swap/disk/network etc.), `scripts/install/lecture-notes-install.sh` (works on plain Debian/Ubuntu), `scripts/update.sh`; test on a throwaway CT on the Proxmox host and a disposable Debian VM/CT.
@@ -219,3 +224,4 @@ Plan: `PLAN.md`
 - **2026-12-21** — v0.3.8: user could not open `notes.docx`; verified the DOCX is valid OOXML (LibreOffice 24.2 opens it). Added `notes.html` (phone-friendly) and `notes.pdf` (4-page A4, embedded Comfortaa) to `render.py`; PDF step uses LibreOffice when present and skips gracefully otherwise. Installed LibreOffice Writer + fonts-comfortaa on the build box. Outputs regenerated; visual check done.
 - **2026-12-21** — v0.3.9: rebuilt notes generation as a quality-first multi-pass pipeline (`phase0/notes.py` + new `phase0/quality.py`): analysis (29 entities / 10 key points / 7 exam cues) → compose draft → deterministic quality report → editor pass(es) → verify. Raised stage budgets to 96k after 48k analysis truncation. New notes: 5 sections, 23 bullets, 3 concept terms, 4 verified flags, 1 Q&A; quality score 207 → 0 vs v1. Total 1275.2 s, 171,506 completion tokens incl. 155,241 reasoning, Go billing $0 (list $0.10657). Old v1 archived in `samples/phase0-output/v1/`. PLAN/README/style guide updated. Final notes content written by model editor pass, not hand-edited. Awaiting user review.
 - **2026-12-21** — v0.4.0: pure notes in a year document with bigger themes (`year.json`, `notes.json` theme doc, `lecture.json`); removed Q&A/questions-for-teacher/glossary from output; theme-level `Shrnutí` and single `K testu` section last; editor merge path for adding lectures to an existing theme; web fact-check (`phase0/factcheck.py`, Wikipedia cs/en + DuckDuckGo, cached, sources in `factcheck.json`); two-pass loudnorm target −14 LUFS (sample −31.2 → −14.8); speed optimized to 288.9 s (~4m49s) at `high` effort (3 calls, 34,569 prompt + 46,644 completion incl. 36,518 reasoning, Go $0, list $0.033172), quality 113 → 0; output 4 sections / 37 bullets / 4 summary / exam 3+1, 3-page PDF. `.env` effort set to `high`, `AUDIO_TARGET_LUFS=-14`; docs updated. Awaiting user review.
+- **2026-12-22** — v0.4.1: plan updated with yearly **year+subject** documents (AI merges each new lecture into its existing theme, versioned with rollback; never per-lecture docs), theme-only exam review (`K testu`) at the end of each theme expanded as lectures arrive, and a separate **Hodiny** tab grouped by subject with per-lecture pure notes only (no exam/test/summary/merged content) for reviewing the previous lecture. Added data-model tables (`lecture_notes`, `lecture_exam_flags`, `year_documents`, `themes`, `theme_versions`, `theme_lectures`), storage layout, API endpoints, UI views, phases, and risks (merge drift/rollback, theme growth, view separation). No code changes yet; Phase 1 implementation items noted.

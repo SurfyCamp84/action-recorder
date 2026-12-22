@@ -1,7 +1,7 @@
 # Action Recorder — Plan
 
-Status: v0.4.0 — two apps, speaker labeling deferred, Phase 0 complete (pure notes in year/theme docs, web factcheck, loud audio, fast pipeline)
-Last updated: 2026-12-21
+Status: v0.4.1 — two apps, speaker labeling deferred, Phase 0 complete; plan updated for yearly subject docs + lecture review tab
+Last updated: 2026-12-22
 Owner: personal project
 Project folder: `/root/projects/Action Recorder - (school-meeting note taking recorder app)`
 
@@ -14,9 +14,9 @@ Project folder: `/root/projects/Action Recorder - (school-meeting note taking re
 Two apps:
 
 1. **Action Recorder (Android APK)** — a lightweight recorder that captures a lecture with the screen off, in 5-minute AAC segments, uploads them to the homelab over Tailscale, and (later) shows the finished notes/transcript organized by teacher and subject.
-2. **Lecture Notes (homelab web app)** — a self-hosted FastAPI service in an LXC with an AdGuard-style web UI. It receives the audio, transcribes it with Groq Whisper, generates Czech notes in the user's style with DeepSeek via OpenCode Go, renders `.docx`, and stores everything by teacher/subject.
+2. **Lecture Notes (homelab web app)** — a self-hosted FastAPI service in an LXC with an AdGuard-style web UI. It receives the audio, transcribes it with Groq Whisper, generates Czech notes in the user's style with DeepSeek via OpenCode Go, merges each lecture into a persistent **yearly subject document** by bigger theme, renders `.docx`/PDF, and also keeps per-lecture pure notes for quick review before the next lecture.
 
-**Speaker diarization is deliberately deferred.** The teacher speaks ~90% of the time, so the transcript is already mostly lecture content. Student questions can be handled by the notes prompt and a manual review UI. Adding pyannote/teacher enrollment is optional later, not a v1 blocker.
+**Speaker diarization is deliberately deferred.** The teacher speaks ~90% of the time, so the transcript is already mostly lecture content. Student questions are ignored in v1 (notes stay pure výpisky); a manual review UI handles corrections. Adding pyannote/teacher enrollment is optional later, not a v1 blocker.
 
 ---
 
@@ -28,8 +28,9 @@ Two apps:
 - Survive Samsung/One UI battery management without losing the whole lecture.
 - Upload audio automatically over Tailscale; queue when offline.
 - Czech speech-to-text with timestamps via Groq Whisper large-v3.
-- Generate useful Czech notes in the user's style, with evidence-backed exam-likely flags.
-- Organize everything by **teacher** and **subject**.
+- Generate useful Czech pure notes in the user's style, merged into yearly subject documents by bigger theme; exam review is collected once at the end of each theme.
+- Organize everything by **year + subject + bigger theme** (teacher metadata).
+- Two notes views: the **yearly subject document** (merged notes by theme + theme summary + single exam section at the end) and a **Hodiny** tab with individual lecture notes only, grouped by subject for reviewing the previous lecture.
 - Web review UI for transcripts, notes, errors, and regeneration.
 - A thin Android notes/transcript viewer once the pipeline is trusted.
 - Keep providers swappable: Groq/Cloudflare/ElevenLabs/local Whisper.
@@ -57,13 +58,16 @@ Two apps:
 | ASR | Groq Whisper large-v3 (free tier), chunked |
 | Notes | DeepSeek V4.1 Flash (1214) via OpenCode Go; `reasoning_effort` = `low`/`high`/`max` (default `high`); **no other OpenCode Go models without asking** |
 | Speaker labels | **Deferred**; full transcript in v1 |
-| Student questions | Optional "Q&A / clarifications" section in notes |
-| Organization | Teacher + subject |
+| Student questions | Not a notes section in v1 (pure notes only); optional later with diarization |
+| Organization | **Year + subject + bigger theme** (e.g. `Čeština 2026` → `Romantismus`); teacher metadata |
+| Document granularity | One persistent yearly document per **year + subject**; AI merges each new lecture into its existing theme (never a separate doc per lecture) |
+| Lecture review tab | Separate **Hodiny** tab: individual lecture pure notes only, grouped by subject, chronological; no exam/test section, no theme summary, no merged content |
+| Exam review | Only at the end of the whole bigger theme (`K testu`: bude / nebude u testu); AI expands/dedupes it as lectures are added; per-lecture cues stay internal metadata |
 | Network | Tailscale only; `tailscale serve` HTTPS |
-| Notes latency | Next morning is fine; Groq is fast anyway |
+| Notes latency | Target ~5–12 min per lecture at `high` effort; next morning is fine |
 | Delivery | Web UI + Android viewer; Gmail `.docx` optional |
 | Style | Style guide + template + 1–2 short excerpts, not cloning |
-| Exam flags | Explicit cues + repetition, quote + timestamp, human-confirmed |
+| Exam flags | Explicit cues + repetition, quote + timestamp, human-confirmed; aggregated once per theme |
 | Consent | Confirmed by user; still add recording indicator + consent record + retention policy |
 
 ### Why speaker labeling is deferred
@@ -133,15 +137,12 @@ audio → ElevenLabs Scribe (ASR + diarization) ─┐
 6. Worker chunks at silence into 8–10 minute pieces (Groq 25 MB limit).
 7. Groq Whisper transcribes each chunk with word/segment timestamps; offsets are merged.
 8. Full transcript is stored.
-9. DeepSeek via OpenCode Go generates notes in a multi-pass quality pipeline: analysis → draft → deterministic quality report → editor pass(es) → verification (transcript + style profile + template).
-10. Final notes JSON is verified; Markdown, HTML, DOCX and PDF are rendered.
-11. Web UI shows the review queue: transcript, notes, flags, errors, retry.
-12. Optional email/ntfy; Android app fetches notes/transcript.
+9. DeepSeek via OpenCode Go generates notes in a multi-pass quality pipeline: analysis → web factcheck → draft pure notes → deterministic quality report → editor merge → verification.
+10. The editor writes two artifacts: (a) finalized pure notes for this lecture alone (Hodiny tab), and (b) the updated **yearly subject document** theme (merged sections + theme `Shrnutí` + consolidated `K testu`), keeping the previous theme version for rollback.
+11. Markdown, HTML, DOCX and PDF are rendered for the yearly subject document; optional per-lecture downloads for Hodiny.
+12. Web UI shows the review queue and both notes views (Výpisky by year+subject+theme, Hodiny by subject with individual lectures); optional email/ntfy; Android app fetches notes/transcript.
 
-No diarization in this flow. Student questions are handled by the prompt:
-- Ignore off-topic chatter.
-- Put useful audience questions/clarifications in a separate short section.
-- Do not attribute quotes to a named student.
+No diarization in this flow. Student questions are not a notes section in v1 (notes stay pure výpisky); off-topic chatter is ignored. Diarization/Q&A can be added later if needed.
 
 ---
 
@@ -242,10 +243,18 @@ The primary screen is a **review queue**, not a generic dashboard:
 - Lectures needing review: ASR failures, low-confidence notes, missing teacher/subject, flagged items.
 - Lecture detail: audio player, transcript with timestamps, notes preview, exam flags, download DOCX, regenerate notes, retry.
 - Teachers: lecture history, subject assignments, optional voice profile later.
-- Subjects: lectures, glossary/keyterms, style samples.
+- Subjects: lectures, keyterms (for ASR/notes prompts), style samples.
 - Style samples: upload past notes, preview extracted text, tag by subject/teacher.
 - Jobs: queued/running/failed, stage, duration, error.
 - Settings: provider keys, model, retention, email, ntfy, Tailscale URL.
+
+**Notes views (two tabs over the same data):**
+
+1. **Výpisky (yearly subject document)** — one big document per **year + subject** (e.g. `Čeština 2026`), containing **bigger themes** (`Romantismus`, `Realismus`, …). Each theme is the merged, continuously growing notes across its lectures. At the end of each theme (and only there):
+   - `Shrnutí` — 2–4 synthesized bullets for the whole theme, updated as lectures are added;
+   - `K testu` — the single consolidated exam review for the theme (`bude u testu` / `nebude u testu`), expanded and deduplicated as lectures arrive.
+   The yearly document can be downloaded as one PDF/DOCX; theme versions are kept for rollback.
+2. **Hodiny (lecture review tab)** — notes grouped by **předmět** (subject), each lecture as its own chronological entry. Opening a lecture shows **only that lecture's pure notes** (title/date/theme + sections/bullets), with no exam/test section, no theme summary, no glossary/Q&A and no merged content from other lectures. Purpose: quickly re-read the previous lecture before the next one. Offer a "předchozí hodina" shortcut from the current lecture and (optional) per-lecture DOCX/PDF download.
 
 Use HTMX for status polling and inline actions; Alpine for small interactions. Keep a clean AdGuard-like visual language: sidebar, cards, status badges, tables, dark/light. No SPA build pipeline.
 
@@ -257,17 +266,23 @@ Use HTMX for status polling and inline actions; Alpine for small interactions. K
 |---|---|
 | `teachers` | id, name, notes, created_at |
 | `subjects` | id, name, code, teacher_id, glossary, created_at |
-| `lectures` | id, subject_id, teacher_id, title, recorded_at, duration, status, error, created_at |
+| `lectures` | id, subject_id, teacher_id, theme_id, year, title, recorded_at, duration, status, error, created_at |
 | `audio_segments` | id, lecture_id, index, path, sha256, duration, uploaded_at |
 | `transcripts` | id, lecture_id, model, language, version, full_text, created_at |
 | `transcript_segments` | id, transcript_id, start, end, text, speaker_label nullable, confidence |
-| `notes` | id, lecture_id, version, markdown, json, docx_path, prompt_hash, model, status, created_at |
-| `exam_flags` | id, notes_id, topic, quote, start, end, reason, confidence, verified |
+| `lecture_notes` | id, lecture_id, subject_id, theme_id, version, title, notes_json, markdown, model, prompt_hash, status, created_at — **finalized per-lecture pure notes only** (Hodiny tab; no exam/test content) |
+| `lecture_exam_flags` | id, lecture_notes_id, lecture_id, topic, quote, start, end, reason, confidence, verified — internal cues that feed the theme `K testu` section |
+| `year_documents` | id, year, subject_id, title, created_at, updated_at — one persistent document per **year + subject** |
+| `themes` | id, year_document_id, name, order, notes_json (merged sections), summary_json, exam_json (`will`/`wont`), current_version, updated_at |
+| `theme_versions` | id, theme_id, version, notes_json, summary_json, exam_json, prompt_hash, model, created_at — immutable snapshots for rollback/regenerate |
+| `theme_lectures` | id, theme_id, lecture_id, order, added_at |
 | `style_samples` | id, subject_id, teacher_id, path, extracted_text, created_at |
 | `jobs` | id, lecture_id, stage, status, progress, attempts, lease_until, heartbeat_at, error, created_at |
 | `devices` | id, name, token_hash, last_seen, revoked_at |
 | `consent` | id, lecture_id, recorded_by, consent_method, consent_at, notes |
 | `settings` | key, value (secrets encrypted/env) |
+
+**Notes data flow:** each processed lecture writes (1) an immutable `lecture_notes` snapshot (pure notes, for the Hodiny tab), (2) `lecture_exam_flags` (internal), and (3) an updated version of its `themes` row (merged sections + theme summary + consolidated exam), with the previous version saved in `theme_versions`. The Hodiny tab never reads merged theme data or exam data; the yearly document never shows per-lecture drafts.
 
 Optional v2 tables: `speaker_profiles`, `speaker_turns`. Add them only when diarization is actually built.
 
@@ -275,17 +290,24 @@ Storage:
 
 ```text
 /var/lib/lecture-notes/
+  documents/{year}/{subject_slug}/
+    year.json                     # themes list / metadata
+    themes/{theme_slug}/
+      current.json                # merged sections + summary + exam
+      versions/v{N}.json
+      current.docx / current.pdf
   lectures/{uuid}/
     meta.json
     audio/segment-000.aac
     work/audio.flac
     transcript.json
-    notes/v1.md
-    notes/v1.docx
+    notes.json                    # finalized per-lecture pure notes (Hodiny tab)
+    lecture.json                  # internal exam_flags + metadata
+    notes.md / notes.docx / notes.pdf   # optional per-lecture downloads
   subjects/{id}/style/{sample_id}.md
 ```
 
-Use UUIDs for folders; store names in the DB. Never use teacher/subject names as paths.
+Use UUIDs/slugs for folders; store names in the DB. Never use teacher/subject names as paths.
 
 ---
 
@@ -293,14 +315,16 @@ Use UUIDs for folders; store names in the DB. Never use teacher/subject names as
 
 > **Hard rule — OpenCode Go:** the OpenCode Go key is used **only** for `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash 1214). `reasoning_effort` may be `low`, `high` or `max` (user-approved; default `high` for speed, `max` optional per stage). Never call any other OpenCode Go model — and never switch models — without asking/telling the user first. If DeepSeek fails, stop and report; do not fall back to another model. The key never goes to the phone or the browser.
 
-### Output: pure notes in a year document with bigger themes
+### Output: pure notes in a yearly subject document with bigger themes + Hodiny tab
 
 - Notes are **pure výpisky** like the user's own notes: headings + hyphen bullets, bold inline terms, definitions inline. No Q&A, no questions-for-teacher, no glossary section, no exam flags inside the lecture body.
-- One big document per **year** (e.g. `2026`), containing **bigger themes** (e.g. `Romantismus`). Lectures are merged into their theme, building on existing notes across the semester (dedupe and merge; preserve all substantive information from older lectures).
-- Each theme ends with:
-  1. `Shrnutí` — 2–4 synthesized bullets for the whole theme (not per-lecture copies).
-  2. `K testu` — the **single** exam section for the theme, rebuilt from all lectures' exam cues: groups `bude u testu` and `nebude u testu`. It appears last and only once per theme.
-- Artifacts: `lecture.json` (current lecture pure sections + internal `exam_flags` with verbatim quote/timestamp), `notes.json` (merged theme doc: sections, summary, exam, lectures list), `year.json` (year doc with `themes` list). The renderer produces the year document (`notes.md/html/docx/pdf`).
+- One persistent big document per **year + subject** (e.g. `Čeština 2026`), containing **bigger themes** (e.g. `Romantismus`). Every new lecture is merged by the AI into the existing theme notes — it builds on top of the previous document instead of creating a separate per-lecture doc (dedupe and merge; preserve all substantive information from older lectures).
+- Each theme ends with (and only there):
+  1. `Shrnutí` — 2–4 synthesized bullets for the whole theme, rewritten/expanded as lectures are added (not per-lecture copies).
+  2. `K testu` — the **single** exam review for the theme, rebuilt/expanded from all lectures' exam cues as they arrive: groups `bude u testu` and `nebude u testu`. It appears last and only once per theme.
+- **Hodiny tab (separate from the big doc):** a per-subject chronological list of individual lectures. Each lecture opens its own finalized **pure lecture notes only** (title/date/theme + sections/bullets) — no exam/test section, no theme summary, no merged content from other lectures — so the previous lecture can be quickly reviewed before the next one.
+- Artifacts per lecture: `lecture_notes` snapshot (finalized per-lecture pure notes for the Hodiny tab) and internal `exam_flags` with verbatim quote/timestamp. Per theme: `notes.json` (merged sections, summary, exam, lectures list) + version history (`theme_versions`). Per year+subject: `year.json` (themes list). The renderer produces the yearly document (`notes.md/html/docx/pdf`) and optional per-lecture downloads.
+- **Safe incremental merge:** the editor receives the existing theme doc as the immutable baseline plus the new lecture, and outputs (a) the finalized pure notes for just this lecture and (b) the updated theme doc (`sections`, `summary`, `exam`). Old theme versions are stored; any merge can be rolled back. Never silently lose existing notes.
 
 ### Quality-first multi-pass pipeline
 
@@ -308,8 +332,8 @@ Use UUIDs for folders; store names in the DB. Never use teacher/subject names as
 2. **Web fact-check** (`factcheck.py`) — collect checkable entities/terms (prioritize ASR-mismatched people/works/concepts), query Wikipedia (cs/en) with DuckDuckGo fallback in parallel, cache results, and build a verified-facts context with source URLs. The model uses it only to correct obvious ASR/name/date errors — never to add new lecture content or override clear lecture claims. Sources stay in `factcheck.json`, not in the pure notes.
 3. **Compose pass** — style guide + analysis + verified facts + transcript → draft pure notes (`sections` + internal `exam_flags`). Enforces one canonical place per entity, no duplicate facts, no filler, inline definitions, strong exam flags only.
 4. **Deterministic quality report** (`quality.py`) — repeated entities across sections, repeated bold terms, near-duplicate bullets, repeated n-grams, summary/body overlap, weak/too-short/unverifiable exam flags. Never edits notes.
-5. **Editor merge pass** — receives existing theme notes (or empty), new lecture draft, transcript, verified facts, quality report and style guide. Outputs the final theme doc: merged `sections`, theme `summary`, consolidated `exam` (will/wont). Merges repeated entities/facts across lectures, dedupes, removes filler, checks facts/quotes. A second editor round only runs if the quality gate still fails; the better-scoring result is kept. Only the model writes final note content.
-6. **Verify** — schema normalisation, verbatim exam-flag quote verification against the transcript, final quality report, year document update.
+5. **Editor merge pass** — receives existing theme notes (or empty), new lecture draft, transcript, verified facts, quality report and style guide. Outputs (a) the finalized pure notes for the current lecture alone (stored for the Hodiny tab) and (b) the updated theme doc: merged `sections`, theme `summary`, consolidated `exam` (will/wont). Merges repeated entities/facts across lectures, dedupes, removes filler, checks facts/quotes, preserves old content. A second editor round only runs if the quality gate still fails; the better-scoring result is kept. Only the model writes final note content.
+6. **Verify + version** — schema normalisation, verbatim exam-flag quote verification against the transcript, final quality report; store the new theme version (previous versions kept for rollback), update the year document and the per-lecture snapshot.
 
 ### Speed / effort
 
@@ -343,7 +367,7 @@ Phase 0 uses the full transcript for the 15-minute sample; the server extends th
 
 ### JSON shapes
 
-Per-lecture draft (`lecture.json`):
+Per-lecture snapshot (`lecture.json`, source for the Hodiny tab; pure notes only):
 
 ```json
 {
@@ -360,6 +384,8 @@ Per-lecture draft (`lecture.json`):
   ]
 }
 ```
+
+`exam_flags` is internal metadata feeding the theme `K testu`; the Hodiny tab renders only `sections` (+ title/date/theme).
 
 Merged theme document (`notes.json`):
 
@@ -379,7 +405,7 @@ Merged theme document (`notes.json`):
 }
 ```
 
-Year document (`year.json`): `{"year": 2026, "subject": "Čeština", "themes": [theme documents...]}`.
+Year + subject document (`year.json`): `{"year": 2026, "subject": "Čeština", "themes": [theme documents...]}`.
 
 ### Grounding
 
@@ -602,13 +628,19 @@ Auth: `Authorization: Bearer <device-token>` for the app; session cookie for the
 | POST | `/api/lectures` | Create lecture (subject, teacher, title, date) |
 | PUT | `/api/lectures/{id}/segments/{index}` | Upload segment (multipart, idempotent, SHA-256) |
 | POST | `/api/lectures/{id}/complete` | Mark recording finished; enqueue processing |
-| GET | `/api/lectures` | List/filter by subject, teacher, status |
-| GET | `/api/lectures/{id}` | Status, metadata, transcript, notes summary |
+| GET | `/api/lectures` | List/filter by subject, year, theme, teacher, status (feeds Hodiny tab) |
+| GET | `/api/lectures/{id}` | Status, metadata, transcript, lecture notes summary |
 | GET | `/api/lectures/{id}/transcript` | Timestamped transcript |
-| GET | `/api/lectures/{id}/notes` | Markdown/JSON notes |
-| GET | `/api/lectures/{id}/notes.docx` | Download DOCX |
+| GET | `/api/lectures/{id}/notes` | **Per-lecture pure notes only** (Hodiny tab; no exam/test content, no theme summary, no merged content) |
+| GET | `/api/lectures/{id}/notes.docx` | Download per-lecture pure notes DOCX (optional) |
+| GET | `/api/documents` | List yearly subject documents (`?year=&subject=`) |
+| GET | `/api/documents/{id}` | Yearly subject document JSON (`year.json`: themes list) |
+| GET | `/api/documents/{id}/download?format=pdf|docx` | Download the compiled yearly subject document |
+| GET | `/api/themes/{id}` | Merged theme doc (sections + summary + `K testu`) |
+| GET | `/api/themes/{id}/versions` | Theme version history (for rollback) |
+| POST | `/api/themes/{id}/restore` | Restore a previous theme version |
 | GET | `/api/lectures/{id}/audio` | Stream/download audio |
-| POST | `/api/lectures/{id}/reprocess` | Re-run notes (and optionally ASR) |
+| POST | `/api/lectures/{id}/reprocess` | Re-run notes (and optionally ASR); rebuilds per-lecture snapshot + theme version |
 | GET/POST | `/api/teachers` | Manage teachers |
 | GET/POST | `/api/subjects` | Manage subjects, glossary |
 | GET/POST | `/api/style-samples` | Upload/list style notes |
@@ -624,10 +656,10 @@ Idempotency: `Idempotency-Key` on POSTs; audio dedupe by SHA-256.
 | Phase | Deliverable | Exit criteria | Estimate |
 |---|---|---|---|
 | **0. Quality spike** | Plain recorder + Python CLI: Groq → web factcheck → multi-pass pure notes (analysis → draft → quality report → editor merge) → Markdown/HTML/DOCX/PDF year document with bigger themes, per-theme summary and one exam section at the end; loud audio normalization | Czech transcript usable; notes dense/non-repetitive and useful; year/theme doc works; exam flags credible; latency/cost known (~5–12 min) | 1–2 weekends |
-| **1. Server + review UI** | FastAPI + SQLite + worker + upload + chunked Groq + transcript + notes + DOCX + web review queue + TUI one-line Proxmox installer (CPU/RAM/swap/disk settings) + portable Debian/Ubuntu install script | Installer creates a working LXC with the chosen settings; core script works on a plain Debian CT/VM; 10 lectures processed unattended; failures recover; user can review/correct | 2–4 weeks |
+| **1. Server + review UI** | FastAPI + SQLite + worker + upload + chunked Groq + transcript + notes + DOCX + yearly subject documents (themes merge incrementally, theme summary + single `K testu` at end, version history/rollback) + **Hodiny** lecture review tab (per-lecture pure notes by subject) + web review queue + TUI one-line Proxmox installer (CPU/RAM/swap/disk settings) + portable Debian/Ubuntu install script | Installer creates a working LXC with the chosen settings; core script works on a plain Debian CT/VM; 10 lectures processed unattended and merged into yearly docs; Hodiny tab shows previous lecture notes only; failures recover; user can review/correct | 2–4 weeks |
 | **2. Android recorder** | Compose FGS recorder, 5-min ADTS segments, Room, WorkManager upload, status | 20 real sessions; no lost lecture; uploads recover | 2–3 weeks |
-| **3. Style + exam flags** | Style guide/template, keyterms, map-reduce notes, verified flags, teacher/subject metadata | Notes match style well enough; flags are evidence-backed | 1–2 weeks |
-| **4. Phone viewer** | Read-only notes/transcript in the app, playback, status, optional ntfy | User can review a lecture on the phone | 1 week |
+| **3. Style + exam flags** | Style guide/template, keyterms, map-reduce notes, verified flags, theme-level exam consolidation, teacher/subject metadata | Notes match style well enough; flags are evidence-backed; `K testu` updates correctly per theme | 1–2 weeks |
+| **4. Phone viewer** | Read-only yearly subject docs + Hodiny lecture review tab in the app (per-lecture pure notes, previous-lecture shortcut), playback, status, optional ntfy | User can review a previous lecture and the big theme doc on the phone | 1 week |
 | **5. Optional diarization** | ElevenLabs Scribe or pyannote, speaker review, teacher profile | Only if notes are polluted by student talk; measurable improvement | 2–4 weeks |
 | **6. Polish** | Backups, retention, search, PDF, slides, local ASR fallback | Stable personal use | ongoing |
 
@@ -657,8 +689,11 @@ Idempotency: `Idempotency-Key` on POSTs; audio dedupe by SHA-256.
 7. **Host memory pressure.** The Proxmox host has 8 GB total and already runs other services, with >2 GB currently free. A 2 GB LXC fits but leaves little headroom if another service grows. Mitigation: monitor `free -h`, use `MemoryMax`, keep swap, and add RAM if this becomes a daily tool.
 8. **2 GB RAM is tight but workable.** FastAPI + worker + ffmpeg + pandoc can peak around 1.2–1.8 GB. Stream uploads, sequential chunks, `MemoryMax`, and swap keep it stable; 4 GB is the comfortable upgrade.
 9. **Installer edge cases.** Proxmox versions, Debian template names, bridge/static IP, existing CT IDs, and low host RAM can break a naive script. Mitigation: whiptail settings screen with editable CPU/RAM/swap/disk and preflight checks, no overwrite, non-interactive overrides, test on the real host with a throwaway CT, test core install on plain Debian, shellcheck.
-10. **Multi-pass notes latency/cost.** Analysis + compose + up to two editor rounds at `reasoning_effort=max` take several minutes and more tokens per lecture. Accepted: quality over speed, one user, Go subscription billing; chunked map-reduce and stage caching keep long lectures manageable; editor round 2 only runs if the quality gate fails.
-11. **Scope.** Two apps + pipeline is a lot. Phase 0/1 first; the phone app last.
+10. **Multi-pass notes latency/cost.** Analysis + compose + editor merge at `reasoning_effort=high` currently takes ~5 min on the sample (target 5–12 min; `max` is slower). Accepted: one user, Go subscription billing; chunked map-reduce and stage caching keep long lectures manageable; editor round 2 only runs if the quality gate fails.
+11. **AI merging into existing notes can drift or lose old content.** Each merge rewrites the theme doc; a bad pass could drop an older fact or distort wording. Mitigation: editor gets existing theme as immutable baseline, quality gate + diff checks, immutable per-lecture snapshots, version history (`theme_versions`) with rollback, and no silent overwrite; only the affected theme is merged, not the whole year doc.
+12. **Theme docs grow across the semester.** A theme with many lectures grows in tokens and merge cost. Mitigation: keep theme JSON compact, merge only the affected theme, use chunked analysis and optional section-wise merge for very large themes; keep per-lecture snapshots as fallback.
+13. **Two notes views must stay separate.** Hodiny tab must show only finalized per-lecture pure notes (no exam/test/summary/merged content), while the yearly doc shows merged theme notes + summary + `K testu`. Mitigation: separate `lecture_notes` snapshot and `themes` tables/APIs; tests assert exam/summary data never leaks into Hodiny output.
+14. **Scope.** Two apps + pipeline is a lot. Phase 0/1 first; the phone app last.
 
 ### Effort estimate
 
