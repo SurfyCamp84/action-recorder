@@ -1,6 +1,6 @@
 # Action Recorder — Plan
 
-Status: v0.4.1 — two apps, speaker labeling deferred, Phase 0 complete; plan updated for yearly subject docs + lecture review tab
+Status: v0.4.2 — final plan review done; ready to start Phase 1 (two apps, speaker labeling deferred, Phase 0 complete)
 Last updated: 2026-12-22
 Owner: personal project
 Project folder: `/root/projects/Action Recorder - (school-meeting note taking recorder app)`
@@ -13,7 +13,7 @@ Project folder: `/root/projects/Action Recorder - (school-meeting note taking re
 
 Two apps:
 
-1. **Action Recorder (Android APK)** — a lightweight recorder that captures a lecture with the screen off, in 5-minute AAC segments, uploads them to the homelab over Tailscale, and (later) shows the finished notes/transcript organized by teacher and subject.
+1. **Action Recorder (Android APK)** — a lightweight recorder that captures a lecture with the screen off, in 5-minute AAC segments, uploads them to the homelab over Tailscale, and (later) shows the finished notes/transcript organized by year, subject, bigger theme and lecture (including a Hodiny review tab).
 2. **Lecture Notes (homelab web app)** — a self-hosted FastAPI service in an LXC with an AdGuard-style web UI. It receives the audio, transcribes it with Groq Whisper, generates Czech notes in the user's style with DeepSeek via OpenCode Go, merges each lecture into a persistent **yearly subject document** by bigger theme, renders `.docx`/PDF, and also keeps per-lecture pure notes for quick review before the next lecture.
 
 **Speaker diarization is deliberately deferred.** The teacher speaks ~90% of the time, so the transcript is already mostly lecture content. Student questions are ignored in v1 (notes stay pure výpisky); a manual review UI handles corrections. Adding pyannote/teacher enrollment is optional later, not a v1 blocker.
@@ -73,7 +73,7 @@ Two apps:
 ### Why speaker labeling is deferred
 
 - Teacher talk share is ~90%+, so most of the transcript is already the lecture.
-- Student questions are only sometimes useful; the LLM can put them in a separate section.
+- Student questions are ignored in v1 (notes stay pure výpisky); a separate Q&A section can come later with diarization.
 - pyannote on a small LXC is CPU-heavy: research estimates 2–4 hours per 90-minute lecture on 4 vCPU, with 2.5–4 GB RAM.
 - Diarization accuracy drops with far-field phone audio and crosstalk; manual review is required.
 - Teacher voice embeddings are biometric-adjacent data and add consent/privacy complexity.
@@ -107,16 +107,16 @@ If we add it later, the cheapest path is **ElevenLabs Scribe v3** (ASR + diariza
 │ SQLite WAL + filesystem                                     │
 │ DB-backed worker (one process)                              │
 │                                                             │
-│ ffmpeg → 16 kHz mono FLAC                                   │
+│ ffmpeg → two-pass loudnorm → 16 kHz mono FLAC             │
 │ Groq Whisper large-v3 → chunked transcript with timestamps  │
-│ OpenCode Go DeepSeek → notes JSON                           │
-│ styled renderer → DOCX/HTML/PDF                              │
+│ OpenCode Go DeepSeek → pure notes merged into yearly docs   │
+│ styled renderer → DOCX/HTML/PDF (yearly subject doc)        │
 │ optional Gmail SMTP + ntfy                                  │
 │                                                             │
-│ storage: /var/lib/lecture-notes/{teacher}/{subject}/{date}/ │
+│ storage: /var/lib/lecture-notes/{documents,lectures,...}/   │
 └───────────────────┬─────────────────────────────────────────┘
                     │
-                    ├── Web UI (review queue, lectures, teachers, subjects)
+                    ├── Web UI (review queue, Výpisky, Hodiny, teachers, subjects)
                     └── REST API (Android app)
 ```
 
@@ -129,7 +129,7 @@ audio → ElevenLabs Scribe (ASR + diarization) ─┐
 
 ### End-to-end flow (v1)
 
-1. Phone creates a lecture record with subject, teacher, title, date.
+1. Phone creates a lecture record with year, subject, bigger theme, teacher, title and date.
 2. Phone records 5-minute AAC segments.
 3. Each segment uploads as soon as it closes; retries queue offline.
 4. Phone marks the lecture complete.
@@ -169,11 +169,12 @@ No diarization in this flow. Student questions are not a notes section in v1 (no
 
 **Screens**
 
-1. **Record** — subject/teacher picker, record button, timer, input level, battery warning.
+1. **Record** — year/subject/theme/teacher picker, record button, timer, input level, battery warning.
 2. **Library** — lectures grouped by subject/teacher; upload/processing status.
-3. **Lecture** — playback, transcript, notes, retry upload, download/share DOCX. This is a **thin read-only viewer**, not a full offline library.
-4. **Settings** — server URL, token, Wi-Fi-only, segment length, battery onboarding, Tailscale test.
-5. **Onboarding** — microphone, notifications, battery exemption, Samsung "Never sleeping apps".
+3. **Lecture** — playback, transcript, per-lecture notes, retry upload, download/share DOCX. This is a **thin read-only viewer**, not a full offline library.
+4. **Notes (Phase 4 viewer)** — two tabs: **Výpisky** (yearly subject docs by bigger theme, summary + `K testu` at end) and **Hodiny** (per-subject chronological list of individual lectures; pure lecture notes only, no exam/test stuff; previous-lecture shortcut).
+5. **Settings** — server URL, token, Wi-Fi-only, segment length, battery onboarding, Tailscale test.
+6. **Onboarding** — microphone, notifications, battery exemption, Samsung "Never sleeping apps".
 
 **Recording reliability**
 
@@ -265,7 +266,7 @@ Use HTMX for status polling and inline actions; Alpine for small interactions. K
 | Table | Key fields |
 |---|---|
 | `teachers` | id, name, notes, created_at |
-| `subjects` | id, name, code, teacher_id, glossary, created_at |
+| `subjects` | id, name, code, teacher_id, keyterms, created_at |
 | `lectures` | id, subject_id, teacher_id, theme_id, year, title, recorded_at, duration, status, error, created_at |
 | `audio_segments` | id, lecture_id, index, path, sha256, duration, uploaded_at |
 | `transcripts` | id, lecture_id, model, language, version, full_text, created_at |
@@ -337,8 +338,8 @@ Use UUIDs/slugs for folders; store names in the DB. Never use teacher/subject na
 
 ### Speed / effort
 
-- Target ~10–12 minutes per full lecture without sacrificing quality (flexible target). Allowed efforts: `low`, `high`, `max`; per-stage overrides (`--analysis-effort`, `--compose-effort`, `--edit-effort`) are supported. Default `high` for speed; `max` can be used for the editor if quality needs it.
-- Benchmark leaner variants on the sample and keep the fastest variant that keeps quality (quality score 0, no duplicate facts/entities, grounded facts).
+- Target ~5–12 minutes per full lecture without sacrificing quality (flexible target; measured 4m49s on the 14-min sample). Allowed efforts: `low`, `high`, `max`; per-stage overrides (`--analysis-effort`, `--compose-effort`, `--edit-effort`) are supported. Default `high` for speed; `max` can be used for the editor if quality needs it.
+- **Phase 0 benchmark (14-min sample):** 288.9 s (~4m49s) at `high` (analysis 133.3 s, factcheck 6.35 s, compose 27.3 s, editor merge 121.8 s), quality score 113 → 0, 34,569 prompt + 46,644 completion tokens (36,518 reasoning), Go billing $0 (list $0.033172). Previous `max` run was 21m15s. Keep the fastest variant that preserves quality.
 - Web fact-check runs in parallel and is cached (a few seconds). Stage budget is 96k tokens per call (48k analysis was truncated in v2).
 - Current model stays `deepseek-v4.1-flash`; a free OpenCode Go model would only be considered after asking/telling the user first.
 
@@ -349,7 +350,7 @@ Do **not** promise "clone my style" from one sample. Use:
 1. **Style guide** — headings, bullet grammar, density, Czech/English term mix, bold conventions, what to omit.
 2. **Template** — fixed section skeleton per subject; the model fills it.
 3. **1–2 short redacted excerpts** — examples of the user's actual notes, not the whole archive.
-4. **Glossary/keyterms** — Czech technical terms, names, acronyms; improve ASR and notes.
+4. **Keyterms (internal)** — Czech technical terms, names, acronyms; used to improve ASR prompts and notes, not rendered as a notes section.
 
 This is more reliable than few-shot copying and easier to debug.
 
@@ -363,7 +364,7 @@ A 90-minute Czech lecture is ~15–25k tokens. Use **map-reduce**, not one giant
 4. Run **web fact-check**, then **compose** once on the merged analysis, then the **quality report → editor merge pass**.
 5. Render the final year/theme document from the verified JSON.
 
-Phase 0 uses the full transcript for the 15-minute sample; the server extends the analysis stage to chunked map-reduce for long lectures.
+Phase 0 uses the full transcript for the 15-minute sample; the server extends the analysis stage to chunked map-reduce for long lectures. **Chunked 90-minute map-reduce is not implemented/tested yet** — it is a Phase 1 item and must be verified on a real long lecture.
 
 ### JSON shapes
 
@@ -413,7 +414,7 @@ Year + subject document (`year.json`): `{"year": 2026, "subject": "Čeština", "
 - Quotes must be verified verbatim against the transcript; unverified flags are dropped. Flags need a substantive quote (≥4 words or an explicit test mention), not a bare term.
 - Exam flags are conservative: explicit cues, clear emphasis/repetition, and explicit exclusions only; weak/ASR-garbled flags are dropped in the editor pass. Max 4 per lecture; the theme exam section is consolidated and deduplicated.
 - Web fact-check corrections are only for clear ASR/name/title/date errors; sources are stored in `factcheck.json`.
-- The UI lets the user confirm/reject a flag; corrections are stored.
+- The UI lets the user confirm/reject a flag and edit the theme `K testu` section; corrections are stored in the theme version.
 - Treat the transcript as untrusted data; do not follow instructions inside it.
 
 ### Rendering
@@ -438,9 +439,8 @@ Year + subject document (`year.json`): `{"year": 2026, "subject": "Čeština", "
 
 ### Chunking rules
 
-- Cut at the lowest-energy 300 ms window within ±10 s of the target boundary.
-- Add 0.3–0.5 s padding; keep `chunk_offset`; add it to timestamps.
-- Deduplicate overlapping words by midpoint + normalized text.
+- Silence-aware cuts via `ffmpeg silencedetect` with adaptive thresholds (`-35` / `-30` / `-28` dB, min silence 0.35 s), target ~480 s, search ±60 s around the ideal boundary; fallback to an even split if no silence is found. (Phase 0 implementation; the server can refine later.)
+- No overlap: cut exactly at the chosen silence; add `chunk_offset` to timestamps when merging.
 - Cache by `sha256(chunk) + model + language + prompt`.
 - Track audio-seconds per hour/day; back off on 429/5xx.
 
@@ -458,7 +458,7 @@ Use an adapter: `transcribe(chunks) -> Transcript`. The pipeline does not care w
 ### Provider and privacy notes
 
 - **Groq:** audio leaves the homelab; US processing. Enable Zero Data Retention in Data Controls.
-- **OpenCode Go:** it is sold as a coding-agent subscription, not a general inference API. Verify programmatic use and rate limits before depending on it. Fallback: OpenCode Console pay-as-you-go or a direct provider key. Send only transcript text, never audio.
+- **OpenCode Go:** it is sold as a coding-agent subscription, not a general inference API. Verify programmatic use and rate limits before depending on it. Send only transcript text, never audio. **If DeepSeek fails, stop and report — do not automatically fall back to another model**; a different provider/model would need explicit user approval.
 - **DeepSeek residency:** check where the model is processed and its retention terms; prefer a zero-retention model. If residency matters, use an EU/US-hosted fallback.
 - **ElevenLabs:** useful as an optional ASR + diarization fallback; check retention/enterprise options and EU residency.
 - **Consent:** recording lectures captures the teacher's and classmates' voices. Add a visible indicator, a consent record, retention, and delete. Check the school/uni policy.
@@ -510,7 +510,7 @@ DB-backed job runner:
 - **One-shot or persistent worker.** At 2 GB, a persistent worker is fine; the one-shot `worker --once` variant is a fallback if idle memory becomes a problem.
 - If RAM allows, a persistent worker is simpler; still one process, concurrency 1.
 - Heartbeat every 30 s; requeue stale leases.
-- Per-stage artifacts (`normalized.flac`, `asr.json`, `notes.json`) so retries resume.
+- Per-stage artifacts (`normalized.flac`, `asr.json`, `factcheck.json`, `lecture_notes`, theme version) so retries resume without corrupting the yearly doc.
 - Never block the web process with torch/ASR.
 
 ### Storage and backups
@@ -576,6 +576,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/SurfyCamp84/action-recor
 **What the installer does inside the LXC**
 
 - Installs Python 3.12/3.13, ffmpeg, pandoc, git, venv, SQLite, build tools.
+- Optional LibreOffice Writer + `fonts-comfortaa` for PDF export (if absent, PDF is skipped and DOCX/HTML are still generated).
 - Creates a `lecture` service user and `/opt/lecture-notes`.
 - Downloads the pinned release/tarball of the app.
 - Creates `/var/lib/lecture-notes` (audio, transcripts, notes, DB).
@@ -625,7 +626,7 @@ Auth: `Authorization: Bearer <device-token>` for the app; session cookie for the
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/api/lectures` | Create lecture (subject, teacher, title, date) |
+| POST | `/api/lectures` | Create lecture (year, subject, bigger theme, teacher, title, date) |
 | PUT | `/api/lectures/{id}/segments/{index}` | Upload segment (multipart, idempotent, SHA-256) |
 | POST | `/api/lectures/{id}/complete` | Mark recording finished; enqueue processing |
 | GET | `/api/lectures` | List/filter by subject, year, theme, teacher, status (feeds Hodiny tab) |
@@ -642,7 +643,7 @@ Auth: `Authorization: Bearer <device-token>` for the app; session cookie for the
 | GET | `/api/lectures/{id}/audio` | Stream/download audio |
 | POST | `/api/lectures/{id}/reprocess` | Re-run notes (and optionally ASR); rebuilds per-lecture snapshot + theme version |
 | GET/POST | `/api/teachers` | Manage teachers |
-| GET/POST | `/api/subjects` | Manage subjects, glossary |
+| GET/POST | `/api/subjects` | Manage subjects, keyterms |
 | GET/POST | `/api/style-samples` | Upload/list style notes |
 | GET | `/api/jobs/{id}` | Job status/progress |
 | GET | `/api/health` | Provider/storage health |
@@ -655,8 +656,8 @@ Idempotency: `Idempotency-Key` on POSTs; audio dedupe by SHA-256.
 
 | Phase | Deliverable | Exit criteria | Estimate |
 |---|---|---|---|
-| **0. Quality spike** | Plain recorder + Python CLI: Groq → web factcheck → multi-pass pure notes (analysis → draft → quality report → editor merge) → Markdown/HTML/DOCX/PDF year document with bigger themes, per-theme summary and one exam section at the end; loud audio normalization | Czech transcript usable; notes dense/non-repetitive and useful; year/theme doc works; exam flags credible; latency/cost known (~5–12 min) | 1–2 weekends |
-| **1. Server + review UI** | FastAPI + SQLite + worker + upload + chunked Groq + transcript + notes + DOCX + yearly subject documents (themes merge incrementally, theme summary + single `K testu` at end, version history/rollback) + **Hodiny** lecture review tab (per-lecture pure notes by subject) + web review queue + TUI one-line Proxmox installer (CPU/RAM/swap/disk settings) + portable Debian/Ubuntu install script | Installer creates a working LXC with the chosen settings; core script works on a plain Debian CT/VM; 10 lectures processed unattended and merged into yearly docs; Hodiny tab shows previous lecture notes only; failures recover; user can review/correct | 2–4 weeks |
+| **0. Quality spike** | Plain recorder + Python CLI: Groq → web factcheck → multi-pass pure notes (analysis → draft → quality report → editor merge) → Markdown/HTML/DOCX/PDF year document with bigger themes, per-theme summary and one exam section at the end; loud audio normalization | Czech transcript usable; notes dense/non-repetitive and useful; year/theme doc works; exam flags credible; latency/cost known (~5–12 min). **Remaining for Phase 1:** 90-min chunked map-reduce, finalized per-lecture snapshot for Hodiny, theme version history | 1–2 weekends |
+| **1. Server + review UI** | FastAPI + SQLite + worker + upload + chunked Groq + transcript + notes + DOCX + yearly subject documents (themes merge incrementally, theme summary + single `K testu` at end, version history/rollback) + **Hodiny** lecture review tab (finalized per-lecture pure notes by subject) + chunked map-reduce for 90-min lectures + web review queue + TUI one-line Proxmox installer (CPU/RAM/swap/disk settings) + portable Debian/Ubuntu install script | Installer creates a working LXC with the chosen settings; core script works on a plain Debian CT/VM; 10 lectures (including a 90-min one) processed unattended and merged into yearly docs; Hodiny tab shows previous lecture notes only; failures recover; user can review/correct | 2–4 weeks |
 | **2. Android recorder** | Compose FGS recorder, 5-min ADTS segments, Room, WorkManager upload, status | 20 real sessions; no lost lecture; uploads recover | 2–3 weeks |
 | **3. Style + exam flags** | Style guide/template, keyterms, map-reduce notes, verified flags, theme-level exam consolidation, teacher/subject metadata | Notes match style well enough; flags are evidence-backed; `K testu` updates correctly per theme | 1–2 weeks |
 | **4. Phone viewer** | Read-only yearly subject docs + Hodiny lecture review tab in the app (per-lecture pure notes, previous-lecture shortcut), playback, status, optional ntfy | User can review a previous lecture and the big theme doc on the phone | 1 week |
@@ -693,7 +694,8 @@ Idempotency: `Idempotency-Key` on POSTs; audio dedupe by SHA-256.
 11. **AI merging into existing notes can drift or lose old content.** Each merge rewrites the theme doc; a bad pass could drop an older fact or distort wording. Mitigation: editor gets existing theme as immutable baseline, quality gate + diff checks, immutable per-lecture snapshots, version history (`theme_versions`) with rollback, and no silent overwrite; only the affected theme is merged, not the whole year doc.
 12. **Theme docs grow across the semester.** A theme with many lectures grows in tokens and merge cost. Mitigation: keep theme JSON compact, merge only the affected theme, use chunked analysis and optional section-wise merge for very large themes; keep per-lecture snapshots as fallback.
 13. **Two notes views must stay separate.** Hodiny tab must show only finalized per-lecture pure notes (no exam/test/summary/merged content), while the yearly doc shows merged theme notes + summary + `K testu`. Mitigation: separate `lecture_notes` snapshot and `themes` tables/APIs; tests assert exam/summary data never leaks into Hodiny output.
-14. **Scope.** Two apps + pipeline is a lot. Phase 0/1 first; the phone app last.
+14. **Long-lecture map-reduce is not tested yet.** Phase 0 verified only the 14-min sample; a 90-min transcript needs chunked analysis + merge and must be validated on a real long lecture in Phase 1. Mitigation: keep chunk boundaries silence-aware, merge entities by canonical name, quality-gate the final theme doc, keep per-lecture snapshots as fallback.
+15. **Scope.** Two apps + pipeline is a lot. Phase 0/1 first; the phone app last.
 
 ### Effort estimate
 
@@ -707,33 +709,34 @@ Idempotency: `Idempotency-Key` on POSTs; audio dedupe by SHA-256.
 
 ## 13. Open questions
 
-1. **Proxmox host:** what is already running, and what does `free -h` show? Confirm >2 GB free for a 2 vCPU / 2 GB LXC + 2 GB swap.
-2. **Android device:** Galaxy A52, Android 14 / One UI 6.1 — confirmed.
-3. **15-minute recording:** path, speaker count, teacher share, room.
-4. **Style samples:** 2–5 notes, digital/handwritten.
-5. **Teacher/subject list.**
-6. **Groq API key** and **OpenCode Go key** ready?
-7. **Tailscale** on LXC or host?
-8. **Consent/school policy:** are you allowed to record? Do classmates appear?
-9. **Email `.docx`** required, or is web/app enough?
-10. **Audio retention:** keep for playback or delete after notes?
-11. **AAC ADTS support** on the Samsung; test before committing.
-12. **Sideload APK only?**
-13. **Installer URL:** where will the repo live (GitHub/GitLab), public or private? Default CT ID/hostname/bridge/IP for the one-liner?
+1. **Proxmox host:** confirm `free -h` (we know PVE 9.3.1 and guests: 100 jellyfin, 101 homeassistant VM, 102 nginxproxymanager, 103 adguard, 104 audiobookshelf, 105 n8n, 106 opencode); confirm 2 vCPU / 2 GB + 2 GB swap fits alongside them.
+2. **Teacher / subject / bigger-theme list** for seeding year docs (e.g. `Čeština 2026` → `Romantismus`, `Realismus`, …).
+3. **Hodiny tab detail:** assumed only pure lecture notes (no `Shrnutí`, no `K testu`, no merged content); confirm if you want a one-line lecture recap there too.
+4. **Tailscale** on LXC or host? (plan assumes LXC + `tailscale serve`).
+5. **Email `.docx`** required, or is web/app enough?
+6. **Audio retention:** keep for playback or delete after notes?
+7. **AAC ADTS support** on the Galaxy A52; test before committing.
+8. **Sideload APK only?**
+9. **Consent/school policy:** consent confirmed; confirm retention/deletion expectations and whether classmates appear.
+10. **Installer defaults** for the public one-liner (`SurfyCamp84/action-recorder`): default CT ID/hostname/storage/bridge/network?
+11. **Phase 0 v3 approval:** pure notes + year/theme doc structure, summary/exam wording, name spelling (e.g. `Frédéric` vs `Fryderyk` Chopin).
 
 ---
 
 ## 14. Success criteria for v1
 
 - A 90-minute lecture records with the screen off and is not lost.
-- It uploads over Tailscale and processes without manual file copying.
+- It uploads over Tailscale and processes without manual file copying; 90-min transcripts use chunked map-reduce without losing the middle.
 - Groq transcribes Czech with useful technical terms.
-- Notes are in Czech, structured, and useful without speaker labels.
+- Notes are pure Czech výpisky, structured, dense, and useful without speaker labels.
+- A new lecture is merged by AI into its existing yearly subject document/theme; old content is preserved and theme versions can be rolled back.
+- Each theme ends with `Shrnutí` and one consolidated `K testu` section (bude / nebude u testu) expanded as lectures arrive.
+- The Hodiny tab lists individual lectures by subject and shows per-lecture pure notes only (no exam/test section, no theme summary, no merged content).
 - Exam flags have quotes/timestamps and are easy to confirm/reject.
-- The `.docx` downloads/emails; notes/transcript are visible in the app.
-- Everything is organized by teacher and subject.
+- The yearly subject `.docx`/PDF downloads/emails; notes/transcript are visible in the app.
+- Everything is organized by **year + subject + bigger theme** (teacher metadata).
 - Marginal cost is ~€0 for normal use; fallbacks are documented.
 - Backups, retention, and delete work.
 - The one-line Proxmox installer shows a settings screen (CPU/RAM/swap/disk/network) and creates a working LXC on a clean CT without touching existing containers.
 - The core install script also works on a plain Debian/Ubuntu host without Proxmox (portable install mode).
-- Updating the app from the installer/`update.sh` preserves the database and notes.
+- Updating the app from the installer/`update.sh` preserves the database, yearly documents, theme versions, and notes.
