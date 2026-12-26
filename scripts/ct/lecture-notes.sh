@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lecture Notes — Proxmox VE one-line installer (community-scripts style TUI wrapper).
-# Creates a Debian LXC with user-chosen settings, runs the portable installer inside it,
-# and optionally configures host-side Tailscale Serve (Tailscale runs on the Proxmox host).
+# Creates a Debian LXC with user-chosen settings and runs the portable installer inside it.
+# The app is served as plain HTTP on the LXC IP:port; put your own reverse proxy / HTTPS in front.
 set -euo pipefail
 
 SCRIPT_SOURCE="${BASH_SOURCE[0]:-}"
@@ -30,7 +30,7 @@ ROOT_PASSWORD="${ROOT_PASSWORD:-}"
 SSH_KEY="${SSH_KEY:-}"
 UNPRIVILEGED="${UNPRIVILEGED:-1}"
 APP_PORT="${APP_PORT:-8000}"
-TAILSCALE_SERVE="${TAILSCALE_SERVE:-}"
+PUBLIC_URL="${PUBLIC_URL:-${LECTURE_NOTES_PUBLIC_URL:-}}"
 GROQ_API_KEY="${GROQ_API_KEY:-}"
 OPENCODE_API_KEY="${OPENCODE_API_KEY:-}"
 NONINTERACTIVE="${NONINTERACTIVE:-0}"
@@ -72,20 +72,22 @@ Run on the Proxmox host as root:
 
 Opens a custom whiptail settings screen where you set all homelab values yourself:
 CT ID, hostname, CPU, RAM, swap, disk, storage, bridge, network, root auth, app port,
-host-side Tailscale Serve, and optional API keys.
+and optional API keys.
 
 Non-interactive overrides (env vars):
   CTID=106 CT_HOSTNAME=lecture-notes CPU=2 RAM=2048 SWAP=2048 DISK=32
   STORAGE=local-lvm TEMPLATE_STORAGE=local BRIDGE=vmbr0
   IP=dhcp  (or IP=10.0.0.50/24 GATEWAY=10.0.0.1 DNS=1.1.1.1)
   ROOT_PASSWORD=...  or  SSH_KEY="ssh-ed25519 ..."
-  APP_PORT=8000 TAILSCALE_SERVE=1|0
+  APP_PORT=8000
+  PUBLIC_URL=https://notes.example.com  (optional; for display only)
   GROQ_API_KEY=... OPENCODE_API_KEY=...
   NONINTERACTIVE=1 FORCE=1 DRY_RUN=1
 
 Notes:
-- Tailscale is assumed to run on the Proxmox host; the wrapper can configure
-  `tailscale serve --bg http://<lxc-ip>:8000` on the host (no Tailscale inside LXC).
+- The service is plain HTTP on http://<lxc-ip>:<app-port> (default 8000), reachable on your LAN.
+  Put your own reverse proxy (Caddy/nginx/NPM/etc.) with your own HTTPS certificate in front.
+- No Tailscale or HTTPS setup is done by this installer.
 - All values are editable; defaults are suggestions only.
 EOF
 }
@@ -183,9 +185,6 @@ fi
 [ -z "$BRIDGE" ] && BRIDGE="$(detect_bridge)"
 [ -z "$STORAGE" ] && STORAGE="$(detect_storage)"
 [ -z "$TEMPLATE_STORAGE" ] && TEMPLATE_STORAGE="$(detect_template_storage)"
-if [ -z "$TAILSCALE_SERVE" ]; then
-  if command -v tailscale >/dev/null 2>&1; then TAILSCALE_SERVE=1; else TAILSCALE_SERVE=0; fi
-fi
 
 # ---------------------------------------------------------------- TUI helpers
 have_whiptail=0
@@ -231,8 +230,6 @@ wt_yesno() { # title prompt -> 0 yes / 1 no
 edit_settings() {
   while true; do
     local choice
-    local tail_label="Host Tailscale Serve"
-    [ "$TAILSCALE_SERVE" = "1" ] && tail_label="Host Tailscale Serve: ON" || tail_label="Host Tailscale Serve: OFF"
     local priv_label="Unprivileged LXC"
     [ "$UNPRIVILEGED" = "1" ] && priv_label="Unprivileged LXC: YES" || priv_label="Unprivileged LXC: NO"
     local net_label="Network"
@@ -258,10 +255,9 @@ edit_settings() {
         "10" "$auth_label" \
         "11" "$priv_label" \
         "12" "App port: $APP_PORT" \
-        "13" "$tail_label" \
-        "14" "$groq_label" \
-        "15" "$oc_label" \
-        "16" "Confirm and install" \
+        "13" "$groq_label" \
+        "14" "$oc_label" \
+        "15" "Confirm and install" \
         "0" "Cancel" \
         3>&1 1>&2 2>&3)" || exit 0
     else
@@ -275,10 +271,9 @@ edit_settings() {
 10) Root auth: $auth_label
 11) $priv_label
 12) App port: $APP_PORT
-13) $tail_label
-14) $groq_label
-15) $oc_label
-16) Confirm and install
+13) $groq_label
+14) $oc_label
+15) Confirm and install
  0) Cancel
 EOF
       read -r -p "Choice: " choice || exit 0
@@ -317,10 +312,9 @@ EOF
         ;;
       11) if wt_yesno "Unprivileged LXC" "Run the container unprivileged? (recommended: Yes)"; then UNPRIVILEGED=1; else UNPRIVILEGED=0; fi ;;
       12) APP_PORT="$(wt_input "App port" "HTTP port inside LXC (default 8000)" "$APP_PORT")" ;;
-      13) if wt_yesno "Host Tailscale Serve" "Configure host-side 'tailscale serve' to proxy to this LXC? (Tailscale runs on the Proxmox host)"; then TAILSCALE_SERVE=1; else TAILSCALE_SERVE=0; fi ;;
-      14) GROQ_API_KEY="$(wt_password "Groq API key" "Groq Whisper API key (leave empty to set later in /etc/lecture-notes.env)" "$GROQ_API_KEY")" ;;
-      15) OPENCODE_API_KEY="$(wt_password "OpenCode Go API key" "OpenCode Go API key (leave empty to set later)" "$OPENCODE_API_KEY")" ;;
-      16) return 0 ;;
+      13) GROQ_API_KEY="$(wt_password "Groq API key" "Groq Whisper API key (leave empty to set later in /etc/lecture-notes.env)" "$GROQ_API_KEY")" ;;
+      14) OPENCODE_API_KEY="$(wt_password "OpenCode Go API key" "OpenCode Go API key (leave empty to set later)" "$OPENCODE_API_KEY")" ;;
+      15) return 0 ;;
       0) exit 0 ;;
     esac
   done
@@ -397,8 +391,7 @@ Disk / Storage: $DISK GB on $STORAGE (templates: $TEMPLATE_STORAGE)
 Bridge / Network: $BRIDGE / $net_config
 Root auth: $(root_auth_label)
 Unprivileged: $UNPRIVILEGED
-App port: $APP_PORT
-Host Tailscale Serve: $TAILSCALE_SERVE
+App port: $APP_PORT (plain HTTP on http://<lxc-ip>:$APP_PORT)
 Groq key: $( [ -n "$GROQ_API_KEY" ] && echo set || echo empty )
 OpenCode Go key: $( [ -n "$OPENCODE_API_KEY" ] && echo set || echo empty )"
 
@@ -477,6 +470,7 @@ chmod 0600 "$HOST_INSTALL_ENV"
   echo "REPO_URL=$REPO_URL"
   echo "BRANCH=$BRANCH"
   echo "APP_PORT=$APP_PORT"
+  echo "LECTURE_NOTES_PUBLIC_URL=$PUBLIC_URL"
   echo "GROQ_API_KEY=$GROQ_API_KEY"
   echo "OPENCODE_API_KEY=$OPENCODE_API_KEY"
   echo "NONINTERACTIVE=1"
@@ -507,30 +501,17 @@ else
 fi
 [ -n "$lxc_ip" ] || warn "could not determine LXC IP automatically"
 
-url=""
-if [ -n "$lxc_ip" ]; then
-  url="http://${lxc_ip}:${APP_PORT}"
-  if [ "$TAILSCALE_SERVE" = "1" ] && command -v tailscale >/dev/null 2>&1; then
-    log "Configuring host Tailscale Serve → $url"
-    if tailscale serve --bg "http://${lxc_ip}:${APP_PORT}"; then
-      ts_url="$(tailscale serve status 2>/dev/null | grep -Eo 'https://[^ ]+' | head -1 || true)"
-      [ -n "$ts_url" ] && url="$ts_url"
-    else
-      warn "tailscale serve failed; run manually: tailscale serve --bg http://${lxc_ip}:${APP_PORT}"
-    fi
-  elif [ "$TAILSCALE_SERVE" = "1" ]; then
-    warn "Tailscale not found on host; run manually after install: tailscale serve --bg http://${lxc_ip}:${APP_PORT}"
-  fi
-elif [ "$TAILSCALE_SERVE" = "1" ]; then
-  warn "Could not determine LXC IP; skipping host Tailscale Serve. Run manually once known: tailscale serve --bg http://<lxc-ip>:${APP_PORT}"
+lan_url=""
+[ -n "$lxc_ip" ] && lan_url="http://${lxc_ip}:${APP_PORT}"
+# Store the LAN URL (or explicit PUBLIC_URL override) for display in Settings/health.
+if [ -z "$PUBLIC_URL" ] && [ -n "$lan_url" ]; then
+  pct exec "$CTID" -- bash -c "sed -i 's|^LECTURE_NOTES_PUBLIC_URL=.*|LECTURE_NOTES_PUBLIC_URL=${lan_url}|' /etc/lecture-notes.env && systemctl restart lecture-notes-web" 2>/dev/null || warn "could not update LECTURE_NOTES_PUBLIC_URL inside CT"
 fi
-
-# Store the effective public URL in the container env (shown in Settings/health)
-if [ -n "$url" ]; then
-  pct exec "$CTID" -- bash -c "sed -i 's|^LECTURE_NOTES_PUBLIC_URL=.*|LECTURE_NOTES_PUBLIC_URL=${url}|' /etc/lecture-notes.env && systemctl restart lecture-notes-web" 2>/dev/null || warn "could not update LECTURE_NOTES_PUBLIC_URL inside CT"
+if [ -n "$lxc_ip" ] && [ "$IP" = "dhcp" ]; then
+  warn "LXC uses DHCP ($lan_url): set a static IP or DHCP reservation so your reverse proxy target stays valid after reboot."
 fi
-if [ "$IP" = "dhcp" ] && [ "$TAILSCALE_SERVE" = "1" ] && [ -n "$url" ]; then
-  warn "LXC uses DHCP: set a static IP or DHCP reservation so the host Tailscale Serve target ($url) stays valid after reboot."
+if [ -z "$lxc_ip" ]; then
+  warn "Could not determine LXC IP; set LECTURE_NOTES_PUBLIC_URL in /etc/lecture-notes.env after you find the IP."
 fi
 
 cat <<EOF
@@ -539,10 +520,14 @@ cat <<EOF
  Lecture Notes LXC installed
 ============================================================
  Container : CT $CTID ($CT_HOSTNAME)
- URL       : ${url:-<could not determine — set LECTURE_NOTES_PUBLIC_URL in /etc/lecture-notes.env>}
-${ROOT_PASSWORD_GENERATED:+ LXC root password: $ROOT_PASSWORD_GENERATED}
+ URL       : ${lan_url:-http://<lxc-ip>:${APP_PORT} (could not determine IP automatically)}
+${PUBLIC_URL:+ Public URL: $PUBLIC_URL
+}${ROOT_PASSWORD_GENERATED:+ LXC root password: $ROOT_PASSWORD_GENERATED}
 ============================================================
+The service is plain HTTP on the URL above (no HTTPS/Tailscale configured).
+Point your own reverse proxy + HTTPS certificate at it if you need remote access.
 Save the admin password and device token printed above — they are shown once.
-Open $url in the browser, sign in, and paste the device token into the Android app.
+Open the URL in the browser on your LAN, sign in, and paste the device token
+(or your proxied HTTPS URL) into the Android app.
 ============================================================
 EOF

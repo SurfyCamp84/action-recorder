@@ -44,15 +44,17 @@ export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64   # or your JDK 17
 
 Output: `app/build/outputs/apk/debug/app-debug.apk`.
 A copy of the built debug APK is placed at `android/ActionRecorder-debug.apk`.
-The copy bundled in this repo is the hardened debug build **v1.0.1 (versionCode 2)**
-from 2026-12-22 (38,745,852 bytes / 36.95 MB,
-SHA-256 `c91978537dacc14451c9705c1a5c31b8ee58b35b82470b7b8ea018de9a5bf802`);
+The copy bundled in this repo is the debug build **v1.0.2 (versionCode 3)**
+from 2026-12-26 (38,052,578 bytes / 36.29 MB,
+SHA-256 `2bbff23626ec7346d32faecb0df6ef19a7eb9b69914c7a2d9e91d62c011d8c58`);
 it is signed with the Android debug key and intended for personal sideloading.
-It includes the seed-subject retry guard plus the v0.8.0 hardening fixes (stop/start
+It includes the seed-subject retry guard, the v0.8.0 hardening fixes (stop/start
 race guard, FGS start ordering, idempotent lecture creation via server
 `Idempotency-Key`, authenticated connection test, onboarding server/token step,
 UTC timestamp parsing, stale-server-link recovery, failed-upload retry, Hodiny
-filtering to finished lectures, and Keystore fallback handling).
+filtering to finished lectures, Keystore fallback handling), and neutral server
+URL handling for plain-HTTP LAN / custom HTTPS proxy setups (private/LAN addresses
+default to `http://`, public hostnames to `https://`).
 
 ### Windows / non-ASCII project paths
 
@@ -101,18 +103,20 @@ Allow installing unknown apps when sideloading on the phone.
 
 ## 4. Server setup in the app
 
-1. On the homelab, create/print a device token (shown by the installer).
-2. Start Tailscale on the phone and make sure the homelab `tailscale serve` URL is
-   reachable (e.g. `https://homelab.<tailnet>.ts.net` or `http://100.x.x.x:8000`).
-3. Open **Nastavení → Server a device token**:
-   - **Adresa serveru**: base URL without `/api` (e.g.
-     `https://homelab.tailnet.ts.net`). `https://` is added automatically if no
-     scheme is typed. Cleartext `http://` is allowed for local/LAN addresses.
+1. On the homelab, create/print a device token (shown by the installer or in web **Settings**).
+2. Make sure the server is reachable from the phone: on the same LAN use
+   `http://192.168.x.x:8000`, or use your own reverse-proxied HTTPS URL
+   (e.g. `https://notes.example.com`).
+3. Open **Nastavení → Server a device token** (or the onboarding step):
+   - **Adresa serveru**: base URL without `/api` (e.g. `https://notes.example.com`
+     or `http://192.168.1.50:8000`). If no scheme is typed, private/LAN addresses
+     get `http://` and public hostnames get `https://`; trailing `/` and `/api`
+     are stripped. Cleartext `http://` is allowed for LAN addresses.
    - **Device token**: sent as `Authorization: Bearer <token>` on every `/api/*`
      call. Stored with `EncryptedSharedPreferences` (Android Keystore
      AES-256-GCM/SIV); never logged (no OkHttp logging interceptor).
-4. Tap **Uložit** and **Otestovat připojení** — calls `GET /api/health` and shows
-   status + latency.
+4. Tap **Otestovat připojení** — authenticated check of `GET /api/health` +
+   `GET /api/subjects` (catches a bad token; does not save). Then tap **Uložit**.
 
 There are **no API keys in the app**; only server URL + device token entered by the
 user.
@@ -329,8 +333,8 @@ client fails fast with a Czech message when the URL/token is missing.
 - **Remote lectures** fetched from `/api/lectures` cannot be deleted from the app
   (only local recordings can). Deleting a local recording removes its files, DB
   rows, and cancels its queued WorkManager jobs.
-- **Cleartext HTTP** is enabled (`usesCleartextTraffic="true"`) so local
-  `http://<lxc-ip>:8000` URLs work; use the Tailscale HTTPS URL when possible.
+- **Cleartext HTTP** is enabled (`usesCleartextTraffic="true"`) so direct LAN
+  `http://<lxc-ip>:8000` URLs work; use your reverse-proxied HTTPS URL when possible.
 - **Token storage**: `EncryptedSharedPreferences` (security-crypto 1.1.0). If the
   Keystore is unavailable, the app falls back to app-private SharedPreferences so
   recording still works (no crash).
@@ -344,14 +348,14 @@ client fails fast with a Czech message when the URL/token is missing.
 
 ## 8. Build environment and result for the bundled APK
 
-- **Current bundled APK:** **v1.0.1 (versionCode 2)** rebuilt 2026-12-22 on the
+- **Current bundled APK:** **v1.0.2 (versionCode 3)** rebuilt 2026-12-26 on the
   Ubuntu 24.04 build VM (2 vCPU / 2 GB, JDK 17.0.21.1, Android SDK
   `/opt/android-sdk` platform 35 / build-tools 35.0.0) with
   `./gradlew assembleDebug --no-daemon --console=plain --max-workers=1` →
-  `BUILD SUCCESSFUL` in 53s (incremental), no Kotlin errors (deprecation/opt-in
-  warnings only). Size 38,745,852 bytes (36.95 MB), SHA-256
-  `c91978537dacc14451c9705c1a5c31b8ee58b35b82470b7b8ea018de9a5bf802`,
-  package `com.surfy.actionrecorder` 1.0.1 (2), minSdk 29 / targetSdk 35,
+  `BUILD SUCCESSFUL` in 1m02s (incremental), no Kotlin errors (deprecation/opt-in
+  warnings only). Size 38,052,578 bytes / 36.29 MB, SHA-256
+  `2bbff23626ec7346d32faecb0df6ef19a7eb9b69914c7a2d9e91d62c011d8c58`,
+  package `com.surfy.actionrecorder` 1.0.2 (3), minSdk 29 / targetSdk 35,
   debug-signed (v2), permissions/launcher verified with `aapt2`/`apksigner`.
 - **Initial v1.0.0 build:** 2026-12-22 on the main PC — Windows 11 Pro
   10.0.26200, 12 logical cores, 32 GB RAM
@@ -374,9 +378,12 @@ client fails fast with a Czech message when the URL/token is missing.
   - Initial v1.0.0: 38,164,164 bytes (36.40 MB), SHA-256
     `D6FE1F50A513F92D19976568D352B60257A2FD9427F9F2C73EBD4FD14F063DB9`,
     package `com.surfy.actionrecorder`, versionCode 1, versionName 1.0.0
-  - Current v1.0.1: 38,745,852 bytes (36.95 MB), SHA-256
+  - v1.0.1: 38,745,852 bytes (36.95 MB), SHA-256
     `c91978537dacc14451c9705c1a5c31b8ee58b35b82470b7b8ea018de9a5bf802`,
     versionCode 2, versionName 1.0.1
+  - Current v1.0.2: 38,052,578 bytes / 36.29 MB, SHA-256
+    `2bbff23626ec7346d32faecb0df6ef19a7eb9b69914c7a2d9e91d62c011d8c58`, versionCode 3,
+    versionName 1.0.2
   - SDK: minSdk 29, targetSdk 35, compileSdk 35
   - Launchable activity: `com.surfy.actionrecorder.ui.MainActivity`
   - Signature: APK Signature Scheme v2, Android Debug certificate

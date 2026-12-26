@@ -158,7 +158,7 @@ fun OnboardingScreen(container: AppContainer, onDone: () -> Unit) {
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Adresu serveru (Tailscale URL) a device token najdeš v Nastavení serveru. Bez nich se nahrávky ukládají lokálně a odešlou se, až je nastavíš.",
+                        "Adresu serveru (tvá HTTPS proxy URL nebo LAN http://192.168.x.x:8000) a device token najdeš v Nastavení serveru. Bez nich se nahrávky ukládají lokálně a odešlou se, až je nastavíš.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -167,7 +167,7 @@ fun OnboardingScreen(container: AppContainer, onDone: () -> Unit) {
                         value = serverUrlInput,
                         onValueChange = { serverUrlInput = it; health = HealthUi.Idle; saveMessage = null },
                         label = { Text("Adresa serveru") },
-                        placeholder = { Text("https://homelab.tailnet.ts.net") },
+                        placeholder = { Text("https://notes.example.com") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         modifier = Modifier.fillMaxWidth()

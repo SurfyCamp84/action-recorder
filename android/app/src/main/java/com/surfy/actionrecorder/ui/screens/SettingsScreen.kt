@@ -94,7 +94,7 @@ fun SettingsScreen(
                     value = viewModel.serverUrlInput,
                     onValueChange = viewModel::onServerUrlChange,
                     label = { Text("Adresa serveru") },
-                    placeholder = { Text("https://homelab.tailnet.ts.net") },
+                    placeholder = { Text("https://notes.example.com") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth()
@@ -110,7 +110,7 @@ fun SettingsScreen(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Token je uložen šifrovaně (Android Keystore) a nikdy se nezapisuje do logů.",
+                    "Adresa: tvá HTTPS proxy URL nebo LAN adresa http://192.168.x.x:8000. Token je uložen šifrovaně (Android Keystore) a nikdy se nezapisuje do logů.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -226,7 +226,7 @@ fun SettingsScreen(
             }
 
             Text(
-                "Action Recorder 1.0.0 • osobní nahrávač přednášek pro homelab",
+                "Action Recorder 1.0.2 • osobní nahrávač přednášek pro homelab",
                 modifier = Modifier.fillMaxWidth(),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

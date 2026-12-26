@@ -1,9 +1,11 @@
 # Action Recorder — Plan
 
-Status: v0.8.0 — Phase 0 approved; Phase 1 server/worker/UI/installers built, hardened & tested (20 tests); Android source + debug APK v1.0.1 built & verified (real-device and real-Proxmox verification pending)
+Status: v0.8.1 — Phase 0 approved; Phase 1 server/worker/UI/installers built, hardened & tested (20 tests); Android source + debug APK v1.0.2 built & verified (real-device and real-Proxmox verification pending)
 Last updated: 2026-12-22
 Owner: personal project
 Project folder: `/root/projects/Action Recorder - (school-meeting note taking recorder app)`
+
+> **Network update (2026-12-26):** the homelab service is served as **plain HTTP on the LXC LAN address** (`http://192.168.x.x:8000`). Built-in Tailscale Serve / HTTPS setup was removed from the installer; the user fronts the service with their own reverse proxy and HTTPS certificate. Android connects to the proxied HTTPS URL or directly to `http://192.168.x.x:8000` on LAN. Mentions of Tailscale in the historical sections below are superseded by this decision.
 
 > This plan supersedes the earlier "school meeting action log" idea. The product is a personal Czech lecture recorder + homelab notes pipeline.
 
@@ -665,8 +667,8 @@ Idempotency: `Idempotency-Key` on POSTs; audio dedupe by SHA-256.
 | Phase | Deliverable | Exit criteria | Estimate |
 |---|---|---|---|
 | **0. Quality spike** | Plain recorder + Python CLI: Groq → web factcheck → multi-pass pure notes (analysis → draft → quality report → editor merge) → Markdown/HTML/DOCX/PDF year document with bigger themes, per-theme summary and one exam section at the end; loud audio normalization | **User approved v3 output (2026-12-22).** Delivered in Phase 1: 90-min chunked map-reduce (implemented + unit-tested), finalized per-lecture snapshot for Hodiny, theme version history | 1–2 weekends |
-| **1. Server + review UI** | FastAPI + SQLite + worker + upload + chunked Groq + transcript + notes + DOCX + yearly subject documents (themes merge incrementally, theme summary + single `K testu` at end, version history/rollback) + **Hodiny** lecture review tab (finalized per-lecture pure notes by subject) + chunked map-reduce for 90-min lectures + web review queue + TUI one-line Proxmox installer (CPU/RAM/swap/disk settings) + portable Debian/Ubuntu install script | **Built & tested (2026-12-22):** 20 server tests pass; real e2e on the 14-min sample passed; portable install tested in a temp prefix; CT/portable/update dry-runs + shellcheck clean. Remaining: real Proxmox LXC install on the homelab + host Tailscale Serve; 10 lectures (including a real 90-min one) processed unattended and merged into yearly docs | 2–4 weeks |
-| **2. Android recorder** | Compose FGS recorder, 5-min ADTS segments, Room, WorkManager upload, status | **Source complete + debug APK v1.0.1 built (2026-12-22, 36.95 MB)**; remaining: real-device verification on the Galaxy A52 (2-hour screen-off, Doze, calls, ADTS support, 20 real sessions, no lost lecture; uploads recover) | 2–3 weeks |
+| **1. Server + review UI** | FastAPI + SQLite + worker + upload + chunked Groq + transcript + notes + DOCX + yearly subject documents (themes merge incrementally, theme summary + single `K testu` at end, version history/rollback) + **Hodiny** lecture review tab (finalized per-lecture pure notes by subject) + chunked map-reduce for 90-min lectures + web review queue + TUI one-line Proxmox installer (CPU/RAM/swap/disk settings) + portable Debian/Ubuntu install script | **Built & tested (2026-12-22):** 20 server tests pass; real e2e on the 14-min sample passed; portable install tested in a temp prefix; CT/portable/update dry-runs + shellcheck clean. Remaining: real Proxmox LXC install on the homelab + own reverse proxy/HTTPS test; 10 lectures (including a real 90-min one) processed unattended and merged into yearly docs | 2–4 weeks |
+| **2. Android recorder** | Compose FGS recorder, 5-min ADTS segments, Room, WorkManager upload, status | **Source complete + debug APK v1.0.2 built (2026-12-26, 36.29 MB)**; remaining: real-device verification on the Galaxy A52 (2-hour screen-off, Doze, calls, ADTS support, 20 real sessions, no lost lecture; uploads recover) | 2–3 weeks |
 | **3. Style + exam flags** | Style guide/template, keyterms, map-reduce notes, verified flags, theme-level exam consolidation, teacher/subject metadata | Notes match style well enough; flags are evidence-backed; `K testu` updates correctly per theme | 1–2 weeks |
 | **4. Phone viewer** | Read-only yearly subject docs + Hodiny lecture review tab in the app (per-lecture pure notes, previous-lecture shortcut), playback, status, optional ntfy | User can review a previous lecture and the big theme doc on the phone | 1 week |
 | **5. Optional diarization** | ElevenLabs Scribe or pyannote, speaker review, teacher profile | Only if notes are polluted by student talk; measurable improvement | 2–4 weeks |
@@ -717,7 +719,9 @@ Idempotency: `Idempotency-Key` on POSTs; audio dedupe by SHA-256.
 
 ## 13. Open questions
 
-**Resolved 2026-12-22:** year+subject granularity confirmed; Hodiny = pure lecture notes only (no Shrnutí/K testu/merged content); subject/teacher seed list received (Appendix A, main teacher only); custom TUI installer where user sets homelab values themselves; Tailscale on Proxmox host; Phase 0 v3 notes approved; **seed only 2026**; **subject selected at recording start** routes the lecture into its year+subject doc (theme auto-suggested/confirmed in review); **docs live on the homelab filesystem** (`/var/lib/lecture-notes/documents/...`) and the app accesses them via API; **Android debug APK v1.0.1 built** (`android/ActionRecorder-debug.apk`, 36.95 MB, runtime test pending).
+**Resolved 2026-12-22:** year+subject granularity confirmed; Hodiny = pure lecture notes only (no Shrnutí/K testu/merged content); subject/teacher seed list received (Appendix A, main teacher only); custom TUI installer where user sets homelab values themselves; Phase 0 v3 notes approved; **seed only 2026**; **subject selected at recording start** routes the lecture into its year+subject doc (theme auto-suggested/confirmed in review); **docs live on the homelab filesystem** (`/var/lib/lecture-notes/documents/...`) and the app accesses them via API; **Android debug APK built** (`android/ActionRecorder-debug.apk`, runtime test pending).
+
+**Resolved 2026-12-26:** **no Tailscale Serve / built-in HTTPS**; the service is plain HTTP on the LXC LAN IP:port (`http://192.168.x.x:8000`) and the user's own reverse proxy terminates HTTPS with their own certificate. Installer no longer configures host Tailscale; Uvicorn trusts proxy headers so HTTPS-proxied login cookies are `Secure`; Android defaults private/LAN addresses to `http://` and public hostnames to `https://`; current APK v1.0.2.
 
 Still open:
 

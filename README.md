@@ -2,10 +2,10 @@
 
 A personal Czech lecture recorder + homelab notes pipeline:
 
-1. **Action Recorder (Android)** — native Kotlin/Compose recorder that captures a lecture with the screen off in 5-minute AAC segments, uploads them over Tailscale, and shows notes on the phone.
+1. **Action Recorder (Android)** — native Kotlin/Compose recorder that captures a lecture with the screen off in 5-minute AAC segments, uploads them over your network (LAN or your own HTTPS reverse proxy), and shows notes on the phone.
 2. **Lecture Notes (homelab web app)** — FastAPI + SQLite + DB-backed worker + Jinja2 UI. Receives audio, transcribes Czech with **Groq Whisper**, fact-checks via the web, generates pure notes with **DeepSeek V4.1 Flash via OpenCode Go**, merges each lecture into a persistent **yearly subject document** by bigger theme, and keeps per-lecture pure notes for the **Hodiny** review tab.
 
-**Status:** v0.8.0 — Phase 0 (quality spike) approved; Phase 1 server + worker + web UI + installers built, hardened and tested (**20 server tests pass**; real 14-min e2e passed); Android source complete and **debug APK v1.0.1 built & verified** at [`android/ActionRecorder-debug.apk`](android/ActionRecorder-debug.apk) (36.95 MB, debug-signed; real-device runtime test pending).
+**Status:** v0.8.1 — Phase 0 (quality spike) approved; Phase 1 server + worker + web UI + installers built, hardened and tested (**20 server tests pass**; real 14-min e2e passed); Android source complete and **debug APK v1.0.2 built & verified** at [`android/ActionRecorder-debug.apk`](android/ActionRecorder-debug.apk) (36.29 MB, debug-signed; real-device runtime test pending).
 
 **Repo:** [SurfyCamp84/action-recorder](https://github.com/SurfyCamp84/action-recorder) · **Docs:** [PLAN.md](PLAN.md) · [PROGRESS.md](PROGRESS.md)
 
@@ -31,7 +31,7 @@ scripts/    One-line Proxmox LXC installer (whiptail TUI) + portable Debian/Ubun
 - **Web UI:** review queue, lecture detail (audio player, transcript, pure notes, internal exam cues, reprocess, theme edit, auto-refresh while processing), Výpisky (yearly docs/themes, PDF/DOCX downloads), Hodiny, subjects, style samples, jobs, settings + device tokens + admin password change. Setup is guided: installer prints URL/admin password/device token; the Android onboarding has a server URL + token step with an authenticated connection test.
 - **Auth/security:** Argon2 admin login + signed session cookie + CSRF; per-device bearer tokens (hashed server-side, revocable); upload size limit; path traversal protection; login rate limit.
 - **Seed data:** 14 subjects and their main teachers for 2026 (PLAN Appendix A; second teachers are speakers/labs and ignored).
-- **Installers:** Proxmox one-line whiptail TUI wrapper (user sets all homelab values; host-side Tailscale Serve; no Tailscale inside LXC) and portable Debian/Ubuntu systemd installer; `update.sh` preserves data/env.
+- **Installers:** Proxmox one-line whiptail TUI wrapper (user sets all homelab values) and portable Debian/Ubuntu systemd installer; the app is served as **plain HTTP on the LXC LAN IP:port** (`http://192.168.x.x:8000`) for use behind your own reverse proxy/HTTPS certificate. `update.sh` preserves data/env.
 
 ---
 
@@ -45,7 +45,7 @@ Run on the Proxmox host as root:
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/SurfyCamp84/action-recorder/main/scripts/ct/lecture-notes.sh)"
 ```
 
-It opens a whiptail settings screen for CT ID, hostname, CPU/RAM/swap/disk, storage, bridge, network, root auth, app port, host-side Tailscale Serve, and optional API keys. See [scripts/README.md](scripts/README.md) for non-interactive overrides and portable install.
+It opens a whiptail settings screen for CT ID, hostname, CPU/RAM/swap/disk, storage, bridge, network, root auth, app port, and optional API keys. It prints the LAN URL (`http://<lxc-ip>:8000`) — no Tailscale or HTTPS is configured by the installer; point your own reverse proxy + certificate at that address. See [scripts/README.md](scripts/README.md) for non-interactive overrides and portable install.
 
 ### Portable Debian/Ubuntu (existing LXC, VM, bare metal)
 
@@ -66,13 +66,13 @@ sudo bash scripts/update.sh
 
 ## Android APK
 
-A prebuilt **debug** APK is included at `android/ActionRecorder-debug.apk` (38,745,852 bytes / 36.95 MB, version 1.0.1, versionCode 2, minSdk 29 / targetSdk 35, SHA-256 `c91978537dacc14451c9705c1a5c31b8ee58b35b82470b7b8ea018de9a5bf802`, signed with the Android debug key — for personal sideloading only).
+A prebuilt **debug** APK is included at `android/ActionRecorder-debug.apk` (38,052,578 bytes / 36.29 MB, version 1.0.2, versionCode 3, minSdk 29 / targetSdk 35, SHA-256 `2bbff23626ec7346d32faecb0df6ef19a7eb9b69914c7a2d9e91d62c011d8c58`, signed with the Android debug key — for personal sideloading only).
 
 ```bash
 adb install -r android/ActionRecorder-debug.apk
 ```
 
-Then enter the server URL (`https://<host>.<tailnet>.ts.net` from host Tailscale Serve, or a local `http://` address) and the device token from the installer output or the web UI **Settings**; onboarding has the same fields plus an authenticated "Otestovat připojení" check. See [android/README.md](android/README.md) for the build-from-source steps, permissions, features, and known limitations.
+Then enter the server URL (your own HTTPS proxy URL such as `https://notes.example.com`, or the direct LAN URL `http://192.168.x.x:8000`; private/LAN addresses default to `http://` automatically) and the device token from the installer output or the web UI **Settings**; onboarding has the same fields plus an authenticated "Otestovat připojení" check. See [android/README.md](android/README.md) for the build-from-source steps, permissions, features, and known limitations.
 
 ---
 
@@ -111,14 +111,12 @@ Android app: the prebuilt debug APK is at `android/ActionRecorder-debug.apk`. To
 │  Room + WorkManager          │
 │  Výpisky + Hodiny viewer     │
 └──────────────┬───────────────┘
-               │ HTTPS over Tailscale
-               ▼
-┌──────────────────────────────┐
-│ Proxmox host: Tailscale Serve │  → proxies to LXC:8000
-└──────────────┬───────────────┘
+               │ LAN http://192.168.x.x:8000
+               │ or your own reverse proxy / HTTPS cert
                ▼
 ┌─────────────────────────────────────────────┐
 │ Lecture Notes (Debian LXC — 2 vCPU / 2 GB)  │
+│  plain HTTP on 0.0.0.0:8000                 │
 │                                             │
 │ FastAPI + Jinja2 UI + REST API              │
 │ SQLite WAL + Alembic + DB-backed worker     │
@@ -142,7 +140,7 @@ Android app: the prebuilt debug APK is at `android/ActionRecorder-debug.apk`. To
 | ASR | Groq Whisper large-v3 (free tier, chunked); fallbacks documented in PLAN |
 | Notes | DeepSeek V4.1 Flash via OpenCode Go; multi-pass pure notes + web factcheck + editor merge |
 | Documents | Yearly subject docs by bigger theme; Markdown/HTML/DOCX (python-docx, Comfortaa) + PDF (LibreOffice, embedded Comfortaa) |
-| Network | Tailscale on the Proxmox host; host `tailscale serve` proxies to the LXC; no public ports |
+| Network | Plain HTTP on the LXC LAN IP:8000; put your own reverse proxy / HTTPS certificate in front for remote access |
 | Hosting | Proxmox LXC, 2 vCPU / 2 GB RAM + 2 GB swap, no GPU |
 
 ## Security / secrets
@@ -150,4 +148,5 @@ Android app: the prebuilt debug APK is at `android/ActionRecorder-debug.apk`. To
 - Never commit `.env`, `/etc/lecture-notes.env`, audio samples, or keys. `.gitignore` excludes them.
 - The OpenCode Go key is only used for `deepseek-v4.1-flash`; the server refuses any other model.
 - Device tokens are stored hashed and shown once; revoke from Settings.
+- The service itself serves plain HTTP on port 8000 and must be protected by your LAN/network or your own reverse proxy; uvicorn trusts `X-Forwarded-*` headers from the proxy and sets Secure session cookies when the proxy terminates HTTPS.
 - Secrets stay in `/etc/lecture-notes.env` (0600) on the homelab; the Android app only stores the server URL + device token.

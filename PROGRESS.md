@@ -1,6 +1,6 @@
 # Action Recorder — Progress
 
-Status: v0.8.0 — Phase 0 approved; Phase 1 server/worker/UI/installers built, hardened & tested (20 tests, real 14-min e2e); Android source + debug APK v1.0.1 built & verified (device runtime test + real Proxmox install pending)
+Status: v0.8.1 — Phase 0 approved; Phase 1 server/worker/UI/installers built, hardened & tested (20 tests, real 14-min e2e); Android source + debug APK v1.0.2 built & verified (device runtime test + real Proxmox install pending)
 Last updated: 2026-12-22
 Plan: `PLAN.md`
 
@@ -36,6 +36,7 @@ Plan: `PLAN.md`
 | 2026-12-22 | **Phase 0 v3 approved by user** (pure notes, year/theme doc, summary + single K testu at end) | Ready to start Phase 1 build |
 | 2026-12-22 | **Subject/teacher seed list received** from school app: 14 subjects (PLAN Appendix A); when multiple teachers are listed, keep only the **main/first teacher** — others are speakers/labs and ignored | User: other teachers are speakers or labs; no notes there |
 | 2026-12-22 | **Tailscale runs on the Proxmox host**; host `tailscale serve` proxies HTTPS to the LXC (`http://<lxc-ip>:8000`); no Tailscale inside LXC, no `/dev/net/tun` | User confirmed Tailscale is on host |
+| 2026-12-26 | **Superseded network decision: no Tailscale Serve / built-in HTTPS.** The service is plain HTTP on the LXC LAN IP:port (`http://192.168.x.x:8000`); the user fronts it with their own reverse proxy + HTTPS certificate. Installer Tailscale Serve removed; Uvicorn trusts proxy headers (`--proxy-headers --forwarded-allow-ips=*`); Android defaults LAN/private hosts to `http://` and public hostnames to `https://` | User already has own proxy/cert and wants the server side simplified |
 | 2026-12-22 | **Custom TUI installer:** user sets all homelab values themselves (CT ID, hostname, CPU/RAM/swap/disk, storage, bridge, network, root auth, port, host Tailscale Serve); defaults are suggestions only | User: values set according to homelab by user |
 | 2026-12-22 | **Seed only 2026** for now; recording starts by selecting the **předmět**, which routes the lecture into that year+subject document; docs stored on homelab filesystem and accessed by the app via API | User: seed only 2026; lectures picked by selecting subject when starting audio; docs on homelab |
 | 2026-12-09 | Network: Tailscale + `tailscale serve` HTTPS | No public ingress |
@@ -92,11 +93,11 @@ Plan: `PLAN.md`
 
 ## 3. Current state
 
-- `PLAN.md` at v0.8.0; two apps, speaker labeling deferred, **Phase 0 approved** (2026-12-22), **Phase 1 server/worker/UI/installers built, hardened & tested**, **Android debug APK v1.0.1 built & verified** (2026-12-22). Plan includes yearly **year+subject** documents built incrementally by AI merge (versioned/rollback), theme-level `Shrnutí` + single `K testu` at the end expanded as lectures arrive, and a separate **Hodiny** tab with per-lecture pure notes only, grouped by subject.
+- `PLAN.md` at v0.8.1; two apps, speaker labeling deferred, **Phase 0 approved** (2026-12-22), **Phase 1 server/worker/UI/installers built, hardened & tested**, **Android debug APK v1.0.2 built & verified** (2026-12-26). The homelab service is plain HTTP on the LXC LAN IP:port for use behind the user's own reverse proxy/HTTPS certificate (no Tailscale Serve / built-in HTTPS). Plan includes yearly **year+subject** documents built incrementally by AI merge (versioned/rollback), theme-level `Shrnutí` + single `K testu` at the end expanded as lectures arrive, and a separate **Hodiny** tab with per-lecture pure notes only, grouped by subject.
 - Subject/teacher seed list received from the school app (14 subjects, PLAN Appendix A). Rule: when multiple teachers are listed, keep only the main/first teacher; other teachers are speakers/labs and are ignored. Seed only year **2026**.
 - Recording flow: user selects the **předmět** when starting the recording; that routes the lecture into the matching year+subject document. Bigger theme is auto-suggested from the transcript and confirmed/edited in the review UI before merge.
 - Documents live on the homelab filesystem (`/var/lib/lecture-notes/documents/...`) with SQLite metadata; web UI and Android app access them via the REST API.
-- Tailscale runs on the Proxmox host (host `tailscale serve` → LXC:8000); installer is a custom TUI where the user sets all homelab values; no host-specific values hard-coded.
+- Network (2026-12-26): service serves plain HTTP on the LXC LAN IP:port (`http://192.168.x.x:8000`); the user's own reverse proxy terminates HTTPS with their own certificate. Installer is a custom TUI where the user sets all homelab values; no host-specific values hard-coded.
 - Phase 0 CLI stores `lecture.json` from the compose draft and the merged theme doc; the Phase 1 server stores the finalized per-lecture pure-notes snapshot for the Hodiny tab + immutable theme versions with rollback (editor pass outputs both `lecture_sections` and merged theme `sections`/`summary`/`exam`).
 - `phase0/` scripts: `common.py`, `transcribe.py`, `notes.py` (analysis → factcheck → compose → quality → editor merge → verify), `quality.py` (deterministic checks), `factcheck.py` (web fact-check), `render.py`, `pipeline.py`, `style_guide.md`, `requirements.txt`, `README.md`.
 - `.env` exists with mode 600 and is git-ignored; `OPENCODE_MODEL=deepseek-v4.1-flash`, `OPENCODE_REASONING_EFFORT=high`, `AUDIO_TARGET_LUFS=-14`; keys tested; no keys in git.
@@ -155,7 +156,7 @@ Plan: `PLAN.md`
 - [ ] Deploy the LXC + host Tailscale Serve (`tailscale serve --bg http://<lxc-ip>:8000` on the Proxmox host) — installers are written, shellcheck-clean and dry-run/portable tested; real Proxmox CT install still pending.
 - [x] Build upload + review queue + notes + DOCX (server tests + 14-min e2e passed).
 - [x] Write the universal installer: `scripts/ct/lecture-notes.sh` (Proxmox TUI: CPU/RAM/swap/disk/network etc.), `scripts/install/lecture-notes-install.sh` (works on plain Debian/Ubuntu), `scripts/update.sh` (shellcheck 0.10.0 + bash -n clean; CT/portable/update dry-runs exit 0; portable real install tested in a temp prefix). Still to test on a throwaway CT on the Proxmox host and a disposable Debian VM/CT.
-- [x] Build the Android recorder and upload queue (source complete; debug APK v1.0.1 built 2026-12-22 at `android/ActionRecorder-debug.apk`, 36.95 MB; real-device testing pending).
+- [x] Build the Android recorder and upload queue (source complete; debug APK v1.0.2 built 2026-12-26 at `android/ActionRecorder-debug.apk`, 36.29 MB; real-device testing pending).
 - [x] Add the thin phone notes/transcript viewer (Výpisky + Hodiny with previous-lecture shortcut in app source/APK; runtime verification pending).
 - [ ] Only then consider optional diarization.
 
@@ -249,6 +250,8 @@ Still open:
   - **Android (v1.0.1, versionCode 2):** fixed stop/start race (`stopping` state keeps UI active until finalization; mutex serializes segment saves), FGS `startForeground` before early exits, unexpected `onDestroy` marks interrupted, seed mic-silenced state. Fixed retry dead ends (server processing error → reprocess; zero-segment lecture keeps error), explicit Save/"Odeslat vše" retries failed segments, `SettingsRepository` handles invalidated Keystore with fallback prefs, connection test now authenticated (`/api/health` + `/api/subjects`) without persisting, onboarding has server URL/token step, seed year read from `/api/health`, naive server timestamps parsed as UTC, remote `duration=0` no longer overwrites local duration, stale `serverId` 404 resets and re-uploads all segments, startup recovery grace window, `LectureDetailViewModel` error polling fixed, Hodiny lists/siblings filtered to done lectures, document load race fixed, double-tap start guard + `RecordingService.start` exception handling.
   - **Evidence:** server tests **20 passed** (added idempotency-key, sole-theme move FK, health 503, config permission, silent-audio loudnorm, mixed ADTS/M4A concat, render bold tests); `py_compile` all Python OK; `bash -n` + default `shellcheck` clean (0 findings) on all 3 scripts; CT (`curl | bash` style) / portable / update dry-runs exit 0; real portable rerun preserved custom env keys and 0600 env/0750 data perms; unprivileged import with 0600 `/etc/lecture-notes.env` verified; **APK v1.0.1 rebuilt** (`BUILD SUCCESSFUL` 53s incremental on Ubuntu 24.04 / JDK 17 / Android SDK 35, no compile errors), 38,745,852 bytes (36.95 MB), SHA-256 `c91978537dacc14451c9705c1a5c31b8ee58b35b82470b7b8ea018de9a5bf802`, package `com.surfy.actionrecorder` 1.0.1 (2), v2 debug-signed, permissions verified. Still pending: real device runtime test, real Proxmox CT install, real 90-min lecture.
 
+- **2026-12-26** — **v0.8.1: simplified server networking (no built-in HTTPS / Tailscale).** Removed host Tailscale Serve detection/TUI option/configuration/warnings from `scripts/ct/lecture-notes.sh` (menu renumbered, optional `PUBLIC_URL` display override); the installer now just prints/stores the plain HTTP LAN URL (`http://<lxc-ip>:8000`). Portable installer + `update.sh` systemd units run Uvicorn with `--proxy-headers --forwarded-allow-ips=*`; the web login cookie is marked `Secure` when the reverse proxy terminates HTTPS (`X-Forwarded-Proto: https`). Docs/READMEs updated with Caddy/nginx reverse-proxy examples. Android **v1.0.2 (versionCode 3)**: neutral server URL prompts/error text, server URL normalization defaults private/LAN addresses (`192.168.*`, `10.*`, `172.16-31.*`, `localhost`, single-label hosts) to `http://` and public hostnames to `https://`; rebuilt debug APK `38,052,578 bytes (36.29 MB)`, SHA-256 `2bbff23626ec7346d32faecb0df6ef19a7eb9b69914c7a2d9e91d62c011d8c58`, `BUILD SUCCESSFUL` 1m02s, no errors. Verification: 20 server tests pass; py_compile OK; `bash -n` + default `shellcheck` clean; CT curl-pipe dry-run / portable dry-run / update dry-run exit 0; live `/api/health` shows `0.8.1`.
+
 
 ---
 
@@ -301,3 +304,13 @@ Still open:
 - **Live smoke:** uvicorn start on temp DB → `/api/health` returns `{"status":"ok","db":true,"version":"0.8.0",...}`, `/login` 200, `/` redirects 303 to `/login`; bootstrap seeds 14 subjects + admin + device token.
 - **APK:** `android/ActionRecorder-debug.apk` v1.0.1 (versionCode 2), 38,745,852 bytes (36.95 MB), SHA-256 `c91978537dacc14451c9705c1a5c31b8ee58b35b82470b7b8ea018de9a5bf802`; `aapt2` package/permissions + `apksigner` v2 debug signature verified; built in one incremental Gradle run (53s) with no compile errors.
 - **Still to verify on user hardware:** real Proxmox LXC install + host Tailscale Serve, real phone runtime (screen-off/Doze, ADTS/M4A, calls, offline queue, playback, onboarding/settings), one real 90-minute lecture end-to-end, LibreOffice PDF on the homelab, and user feedback/tuning.
+
+
+---
+
+## 10. Network simplification verification (v0.8.1, 2026-12-26)
+
+- `scripts/ct/lecture-notes.sh`: Tailscale Serve option/config/warnings removed; dry-run via `bash -c "$(cat scripts/ct/lecture-notes.sh)"` exit 0; default output shows plain HTTP on `http://<lxc-ip>:8000`; no host changes beyond LXC creation.
+- Installer/update units contain `uvicorn ... --proxy-headers --forwarded-allow-ips=*`; login session cookie gets `Secure` when `request.url.scheme == "https"` (proxy forwards HTTPS).
+- Android APK **v1.0.2** (`com.surfy.actionrecorder`, versionCode 3): 38,052,578 bytes (36.29 MB), SHA-256 `2bbff23626ec7346d32faecb0df6ef19a7eb9b69914c7a2d9e91d62c011d8c58`; `aapt2`/`apksigner` verified; built in 1m02s with no Kotlin errors.
+- Server tests **20 passed**; `py_compile` all Python OK; `bash -n` + default `shellcheck` clean; CT/portable/update dry-runs exit 0; live `/api/health` reports `version: 0.8.1`.

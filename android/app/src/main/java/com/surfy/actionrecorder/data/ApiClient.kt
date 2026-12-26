@@ -111,7 +111,7 @@ class ApiClient(private val settings: SettingsRepository) {
             }
         } catch (e: IOException) {
             ApiResult.Err(
-                "Nelze se spojit se serverem (${e.javaClass.simpleName}). Zkontroluj Tailscale a adresu serveru.",
+                "Nelze se spojit se serverem (${e.javaClass.simpleName}). Zkontroluj připojení k síti a adresu serveru.",
                 null,
                 true
             )

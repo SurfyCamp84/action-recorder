@@ -159,7 +159,20 @@ class SettingsRepository(context: Context) {
             var url = input.trim()
             if (url.isEmpty()) return ""
             if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
-                url = "https://$url"
+                val hostPart = url.substringBefore('/')
+                val hostOnly = if (hostPart.startsWith("[")) {
+                    hostPart.substringBefore("]").removePrefix("[")
+                } else {
+                    hostPart.substringBefore(':')
+                }
+                val isLanHost = hostOnly.equals("localhost", ignoreCase = true) ||
+                    hostOnly == "127.0.0.1" ||
+                    hostOnly.startsWith("192.168.") ||
+                    hostOnly.startsWith("10.") ||
+                    Regex("^172\\.(1[6-9]|2[0-9]|3[01])\\.").containsMatchIn(hostOnly) ||
+                    !hostOnly.contains('.')
+                // Plain HTTP is the default for LAN/private addresses; public hostnames use HTTPS.
+                url = (if (isLanHost) "http://" else "https://") + url
             }
             url = url.trimEnd('/')
             if (url.endsWith("/api", ignoreCase = true)) url = url.dropLast(4).trimEnd('/')

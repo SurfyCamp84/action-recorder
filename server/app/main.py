@@ -49,7 +49,7 @@ from .seed import seed_subjects
 BASE_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 SESSION_COOKIE = "lecture_session"
-APP_VERSION = "0.8.0"
+APP_VERSION = "0.8.1"
 
 
 def _md_bold(text) -> str:
@@ -784,6 +784,7 @@ def create_app() -> FastAPI:
             security.make_session_cookie(user.username, csrf),
             httponly=True,
             samesite="lax",
+            secure=request.url.scheme == "https",
             max_age=60 * 60 * 24 * 30,
         )
         return resp
@@ -791,7 +792,7 @@ def create_app() -> FastAPI:
     @app.post("/logout")
     def logout(request: Request):
         resp = _redirect("/login")
-        resp.delete_cookie(SESSION_COOKIE)
+        resp.delete_cookie(SESSION_COOKIE, secure=request.url.scheme == "https")
         return resp
 
     # ------------------------------------------------------------------ Web pages

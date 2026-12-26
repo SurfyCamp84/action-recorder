@@ -16,17 +16,16 @@ It opens a **custom whiptail settings screen** where you set everything yourself
 - bridge, network (DHCP or static CIDR/gateway/DNS)
 - root auth (password / SSH key / generate)
 - app port (default 8000)
-- host-side Tailscale Serve (`tailscale serve --bg http://<lxc-ip>:8000`) — Tailscale is expected on the Proxmox host, not in the LXC
 - optional Groq API key and OpenCode Go API key (can also be added later to `/etc/lecture-notes.env`)
 
-It creates an unprivileged Debian LXC (`nesting=1,keyctl=1`, no `/dev/net/tun` needed), pushes the portable installer inside, seeds the 14 subjects for 2026 with their main teachers, creates the admin user + first device token, installs systemd services (`lecture-notes-web`, `lecture-notes-worker`), and prints the URL, admin password and device token once.
+It creates an unprivileged Debian LXC (`nesting=1,keyctl=1`), pushes the portable installer inside, seeds the 14 subjects for 2026 with their main teachers, creates the admin user + first device token, installs systemd services (`lecture-notes-web`, `lecture-notes-worker`), and prints the LAN URL (`http://<lxc-ip>:8000`), admin password and device token once. The service is **plain HTTP** — no Tailscale or built-in HTTPS; put your own reverse proxy + certificate in front.
 
 ### Non-interactive overrides
 
 ```bash
 CTID=107 CT_HOSTNAME=lecture-notes CPU=2 RAM=2048 SWAP=2048 DISK=32 \
 STORAGE=local-lvm TEMPLATE_STORAGE=local BRIDGE=vmbr0 IP=dhcp \
-APP_PORT=8000 TAILSCALE_SERVE=1 NONINTERACTIVE=1 \
+APP_PORT=8000 NONINTERACTIVE=1 \
 GROQ_API_KEY=... OPENCODE_API_KEY=... \
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/SurfyCamp84/action-recorder/main/scripts/ct/lecture-notes.sh)"
 ```
@@ -37,9 +36,9 @@ Dry-run without changing anything:
 DRY_RUN=1 NONINTERACTIVE=1 CTID=107 bash -c "$(curl -fsSL https://raw.githubusercontent.com/SurfyCamp84/action-recorder/main/scripts/ct/lecture-notes.sh)"
 ```
 
-The installer validates CT ID / CPU / RAM / swap / disk / port / hostname / static CIDR+gateway, supports Debian 12 or 13 templates (prefers 13), cleans up temporary key files on exit (including failures), and stores the effective public URL in `/etc/lecture-notes.env` (shown in Settings/health). If the LXC uses DHCP with host Tailscale Serve, set a static IP or DHCP reservation so the proxy target stays valid after reboot.
+The installer validates CT ID / CPU / RAM / swap / disk / port / hostname / static CIDR+gateway, supports Debian 12 or 13 templates (prefers 13), cleans up temporary key files on exit (including failures), and stores the LAN URL (or optional `PUBLIC_URL`) in `/etc/lecture-notes.env` for display in Settings/health. If the LXC uses DHCP, set a static IP or DHCP reservation so your reverse proxy target stays valid after reboot.
 
-Useful env vars: `CTID`, `CT_HOSTNAME`, `CPU`, `RAM`, `SWAP`, `DISK`, `STORAGE`, `TEMPLATE_STORAGE`, `BRIDGE`, `IP` (`dhcp` or CIDR), `GATEWAY`, `DNS`, `ROOT_PASSWORD`, `SSH_KEY`, `UNPRIVILEGED`, `APP_PORT`, `TAILSCALE_SERVE=1|0`, `GROQ_API_KEY`, `OPENCODE_API_KEY`, `NONINTERACTIVE=1`, `FORCE=1`, `DRY_RUN=1`, `TEMPLATE`, `REPO_URL`, `BRANCH`.
+Useful env vars: `CTID`, `CT_HOSTNAME`, `CPU`, `RAM`, `SWAP`, `DISK`, `STORAGE`, `TEMPLATE_STORAGE`, `BRIDGE`, `IP` (`dhcp` or CIDR), `GATEWAY`, `DNS`, `ROOT_PASSWORD`, `SSH_KEY`, `UNPRIVILEGED`, `APP_PORT`, `PUBLIC_URL` (optional display URL), `GROQ_API_KEY`, `OPENCODE_API_KEY`, `NONINTERACTIVE=1`, `FORCE=1`, `DRY_RUN=1`, `TEMPLATE`, `REPO_URL`, `BRANCH`.
 
 ## Portable install (existing LXC, VM, bare metal)
 
@@ -65,15 +64,35 @@ If keys were left empty, edit `/etc/lecture-notes.env` and run:
 systemctl restart lecture-notes-web lecture-notes-worker
 ```
 
-## Host Tailscale Serve
+## Reverse proxy / HTTPS (bring your own)
 
-Tailscale runs on the Proxmox host. Expose the LXC without public ports:
+The service listens as **plain HTTP** on `http://<lxc-ip>:8000` (Uvicorn bound to `0.0.0.0`, port `APP_PORT`). Point your own reverse proxy and HTTPS certificate at it, for example Caddy:
 
-```bash
-tailscale serve --bg http://<lxc-ip>:8000
+```caddyfile
+notes.example.com {
+    reverse_proxy 192.168.1.50:8000
+}
 ```
 
-Then use `https://<host>.<tailnet>.ts.net` as the server URL in the Android app. Enable MagicDNS + HTTPS certificates in the Tailscale admin console first.
+or nginx:
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name notes.example.com;
+    # ssl_certificate ...; ssl_certificate_key ...;
+    location / {
+        proxy_pass http://192.168.1.50:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP $remote_addr;
+        client_max_body_size 250m;
+    }
+}
+```
+
+Uvicorn runs with `--proxy-headers --forwarded-allow-ips=*`, so forwarded protocol/host headers are honored and the login cookie becomes `Secure` when your proxy terminates HTTPS. Use `https://notes.example.com` (or the direct `http://192.168.x.x:8000` on LAN) in the Android app.
 
 ## Update
 
@@ -98,7 +117,7 @@ APP_DIR=/tmp/fake-app ENV_FILE=/tmp/fake-app.env DRY_RUN=1 bash scripts/update.s
 
 ```text
 scripts/
-  ct/lecture-notes.sh              # Proxmox host TUI + create CT + install + host Tailscale Serve
+  ct/lecture-notes.sh              # Proxmox host TUI + create CT + install (plain HTTP on LAN)
   install/lecture-notes-install.sh # portable Debian/Ubuntu installer
   update.sh                        # update app code + restart (preserves data)
 ```

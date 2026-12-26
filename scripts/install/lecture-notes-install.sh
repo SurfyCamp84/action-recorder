@@ -305,7 +305,7 @@ EnvironmentFile=$ENV_FILE
 Environment=PYTHONPATH=$APP_DIR/server:$APP_DIR/phase0
 Environment=LECTURE_NOTES_PHASE0_DIR=$APP_DIR/phase0
 Environment=LECTURE_NOTES_STYLE_PATH=$APP_DIR/phase0/style_guide.md
-ExecStart=$APP_DIR/venv/bin/uvicorn app.main:app --host 0.0.0.0 --port $APP_PORT --workers 1
+ExecStart=$APP_DIR/venv/bin/uvicorn app.main:app --host 0.0.0.0 --port $APP_PORT --workers 1 --proxy-headers --forwarded-allow-ips=*
 Restart=always
 RestartSec=3
 MemoryMax=900M

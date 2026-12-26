@@ -416,7 +416,7 @@ private fun PlayerCard(
             if (lecture.serverId != null && !useLocal) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Stream vyžaduje připojení k serveru (Tailscale).",
+                    "Stream vyžaduje připojení k serveru.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

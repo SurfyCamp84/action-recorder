@@ -1,6 +1,6 @@
 # Lecture Notes — homelab server
 
-FastAPI + SQLite + DB-backed worker + Jinja2 web UI. Receives lecture audio from the Android app over Tailscale, transcribes it with Groq Whisper, generates pure Czech notes with DeepSeek via OpenCode Go, merges them into persistent **yearly subject documents** by bigger theme, and keeps per-lecture pure notes for the **Hodiny** review tab.
+FastAPI + SQLite + DB-backed worker + Jinja2 web UI. Receives lecture audio from the Android app over your network / reverse proxy, transcribes it with Groq Whisper, generates pure Czech notes with DeepSeek via OpenCode Go, merges them into persistent **yearly subject documents** by bigger theme, and keeps per-lecture pure notes for the **Hodiny** review tab.
 
 ## What it does
 
@@ -101,4 +101,4 @@ Endpoints: `GET /api/health`, `GET /api/subjects`, `POST /api/subjects`, `GET/PO
 
 ## Install
 
-See `scripts/README.md` — one-line Proxmox LXC installer with whiptail settings screen, portable Debian/Ubuntu installer, and `update.sh`.
+See `scripts/README.md` — one-line Proxmox LXC installer with whiptail settings screen, portable Debian/Ubuntu installer, and `update.sh`. The app serves **plain HTTP on port 8000** (bound `0.0.0.0`); put your own reverse proxy/HTTPS certificate in front. Systemd runs uvicorn with `--proxy-headers --forwarded-allow-ips=*`.

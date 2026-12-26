@@ -134,7 +134,7 @@ object Hashing {
 }
 
 object NetworkUtils {
-    /** True when connected on a non-metered network (Wi-Fi / Ethernet / Tailscale over Wi-Fi). */
+    /** True when connected on a non-metered network (Wi-Fi / Ethernet). */
     fun isUnmetered(context: Context): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
         val network = cm.activeNetwork ?: return false
